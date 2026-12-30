@@ -3,7 +3,10 @@ using System.Diagnostics.CodeAnalysis;
 namespace Slipway.Model;
 
 /// <summary>What the files of an application say. Each file is found under its name.</summary>
+/// <param name="Name">What tells it from other applications, for good: its records are kept under this name.</param>
+/// <param name="Languages">The languages of its labels. Lists are in the order of the first.</param>
 public sealed record Application(
+    string Name,
     IReadOnlyList<string> Languages,
     IReadOnlyDictionary<string, Entity> Entities,
     IReadOnlyDictionary<string, Page> Pages,

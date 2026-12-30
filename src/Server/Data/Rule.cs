@@ -1,0 +1,41 @@
+using Slipway.Model;
+
+namespace Slipway.Server.Data;
+
+/// <summary>
+/// A rule of a field as the database holds it, which lets no record in that breaks it. So a rule that is there is true,
+/// and nobody has to look at the records again.
+/// </summary>
+/// <param name="Name">Says all of the rule. One that changes gets another name, and is another rule.</param>
+/// <param name="Constraint">What the database is told.</param>
+/// <param name="Broken">Finds the records that stand in the way of a new rule.</param>
+/// <param name="Says">What is wrong with them.</param>
+internal sealed record Rule(string Name, string Constraint, string Broken, string Says)
+{
+    public static string Unique(string field) => $"{field} unique";
+
+    /// <param name="table">The table of the entity that has the field.</param>
+    public static IEnumerable<Rule> Of(Field field, string table)
+    {
+        var column = Sql.Column(field.Name);
+        if (field.Required)
+        {
+            yield return Check($"{field.Name} required", $"{column} IS NOT NULL", "without a value");
+        }
+
+        if (field.MaxLength is { } length)
+        {
+            yield return Check($"{field.Name} maxLength {length}", $"char_length({column}) <= {length}", $"longer than {length} characters");
+        }
+
+        if (field.Unique)
+        {
+            // The database picks the name, since this rule makes an index, and two tables cannot have one of the same name.
+            yield return new Rule(Unique(field.Name), $"UNIQUE ({column})",
+                $"{column} IN (SELECT {column} FROM {table} GROUP BY {column} HAVING count(*) > 1)", "the same as another");
+        }
+    }
+
+    // No value is no wrong value: a check that has nothing to compare is not false.
+    private static Rule Check(string name, string isTrue, string says) => new(name, $"CONSTRAINT \"{name}\" CHECK ({isTrue})", $"NOT ({isTrue})", says);
+}

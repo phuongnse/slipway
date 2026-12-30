@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Npgsql;
 using Slipway.Model;
 using Slipway.Server.Data;
@@ -26,13 +27,13 @@ public class TablesTests
     {
         var database = await Postgres.NewDatabaseAsync();
         await AddCompanyAsync(database, Companies.With(Companies.Code, Companies.TaxCode), ("code", "A1"), ("taxCode", "7"));
-        await Postgres.RunAsync(database, "CREATE TABLE records.product (_id uuid PRIMARY KEY, _version bigint NOT NULL)");
+        await Postgres.RunAsync(database, $"CREATE TABLE {Companies.Table("product")} (_id uuid PRIMARY KEY, _version bigint NOT NULL)");
 
         Assert.Equal(
             [("entities/company.json", "/fields"), ("entities/product.json", "")],
             await ProblemsAsync(database, Companies.With(Companies.Code)));
 
-        await Postgres.RunAsync(database, "DROP TABLE records.product");
+        await Postgres.RunAsync(database, $"DROP TABLE {Companies.Table("product")}");
         await using var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
         Assert.Equal("7", Assert.Single((await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Records).Values["taxCode"]);
     }
@@ -57,12 +58,109 @@ public class TablesTests
     }
 
     [Fact]
+    public async Task A_text_too_long_to_become_unique_is_told_like_any_broken_rule()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var loose = Companies.Name with { MaxLength = null };
+        // Random, or PostgreSQL would press it small enough for an index.
+        await AddCompanyAsync(database, Companies.With(loose), ("name", Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000))));
+
+        Assert.Equal([("entities/company.json", "/fields/0")], await ProblemsAsync(database, Companies.With(loose with { Unique = true, MaxLength = 500 })));
+    }
+
+    [Fact]
     public async Task A_field_that_is_no_longer_unique_may_repeat()
     {
         var database = await Postgres.NewDatabaseAsync();
         await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "A1"));
 
         await AddCompanyAsync(database, Companies.With(Companies.Code with { Unique = false }), ("code", "A1"));
+    }
+
+    [Fact]
+    public async Task A_new_field_that_is_required_is_told_once_when_there_are_records()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "A1"));
+
+        Assert.Equal([("entities/company.json", "/fields/1")], await ProblemsAsync(database, Companies.With(Companies.Code, Companies.Name)));
+
+        await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "B2"));
+    }
+
+    [Fact]
+    public async Task Rules_change_with_the_application()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "A1"));
+        var loose = Companies.Code with { Required = false, MaxLength = 8 };
+        await AddCompanyAsync(database, Companies.With(loose), ("code", "Longer"));
+        await AddCompanyAsync(database, Companies.With(loose), ("code", null));
+
+        Assert.Equal(
+            [("entities/company.json", "/fields/0"), ("entities/company.json", "/fields/0")],
+            await ProblemsAsync(database, Companies.With(Companies.Code)));
+    }
+
+    [Theory]
+    [InlineData("NULL")]
+    [InlineData("'Longer'")]
+    [InlineData("'A1'")]
+    public async Task The_database_itself_lets_no_wrong_record_in(string code)
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "A1"));
+
+        await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(database, $"INSERT INTO {Companies.Table("company")} VALUES (gen_random_uuid(), 1, {code})"));
+    }
+
+    [Fact]
+    public async Task A_start_that_changes_nothing_does_not_touch_the_records()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var application = Companies.With(Companies.Code, Companies.Name, Companies.TaxCode);
+        await (await OpenAsync(database, application)).DisposeAsync();
+        await using var source = NpgsqlDataSource.Create(database);
+        await using var other = await source.OpenConnectionAsync(TestContext.Current.CancellationToken);
+        await using var transaction = await other.BeginTransactionAsync(TestContext.Current.CancellationToken);
+
+        // Whoever looked at a record now would wait for good.
+        await using (var held = new NpgsqlCommand($"LOCK TABLE {Companies.Table("company")} IN ACCESS EXCLUSIVE MODE", other))
+        {
+            await held.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+        }
+
+        await (await OpenAsync(database, application)).DisposeAsync();
+    }
+
+    [Fact]
+    public async Task Applications_in_one_database_do_not_see_each_other()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var one = Companies.With(Companies.Code);
+        await AddCompanyAsync(database, one, ("code", "A1"));
+
+        await using var records = await OpenAsync(database, Companies.With(Companies.Name) with { Name = "other" });
+
+        Assert.Equal(0, (await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Total);
+        await using var before = await OpenAsync(database, one);
+        Assert.Equal(1, (await before.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Total);
+    }
+
+    [Theory]
+    [InlineData("vi", "A Â B DB ĐA Z")]
+    [InlineData("zz", "A Â B ĐA DB Z")] // No such language, so the order for all others.
+    public async Task A_list_is_in_the_order_of_the_first_language(string language, string expected)
+    {
+        await using var records = await OpenAsync(await Postgres.NewDatabaseAsync(), Companies.With(Companies.Name) with { Languages = [language, "en"] });
+        foreach (var name in expected.Split(' ').Reverse())
+        {
+            await records.CreateAsync(_all, "company", Companies.Entered(("name", name)), TestContext.Current.CancellationToken);
+        }
+
+        var page = await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken);
+
+        Assert.Equal(expected, string.Join(' ', page.Records.Select(record => record.Values["name"])));
     }
 
     [Fact]

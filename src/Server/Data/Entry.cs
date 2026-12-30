@@ -2,7 +2,11 @@ using Slipway.Model;
 
 namespace Slipway.Server.Data;
 
-/// <summary>What somebody entered for the fields of a record. This is the one place that says how it is read and when it is wrong.</summary>
+/// <summary>
+/// What somebody entered for the fields of a record. Here it is read, and here people are told what is wrong with it
+/// before it is written. The database holds the rules of the fields too, as <see cref="Rule"/> states them: a rule that
+/// is added or changed here is added or changed there.
+/// </summary>
 internal static class Entry
 {
     /// <param name="fields">The fields that are to be written. One that nothing was entered for is empty.</param>

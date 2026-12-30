@@ -13,11 +13,15 @@ public sealed class Records : IAsyncDisposable
 
     private readonly Application _application;
     private readonly NpgsqlDataSource _source;
+    private readonly Sql _sql;
+    private readonly string _order;
     private readonly IReadOnlyDictionary<string, string> _unique;
 
-    private Records(Application application, NpgsqlDataSource source, IReadOnlyDictionary<string, string> unique)
+    private Records(Application application, NpgsqlDataSource source, Sql sql, string order, IReadOnlyDictionary<string, string> unique)
     {
         _application = application;
+        _sql = sql;
+        _order = order;
         _source = source;
         _unique = unique;
     }
@@ -32,10 +36,11 @@ public sealed class Records : IAsyncDisposable
         {
             source = NpgsqlDataSource.Create(database);
             await using var connection = await source.OpenConnectionAsync(cancel);
-            var (unique, problems) = await new Tables(application, connection).FitAsync(cancel);
+            var sql = new Sql(application.Name);
+            var (unique, problems) = await new Tables(application, sql, connection).FitAsync(cancel);
             if (problems.Count == 0)
             {
-                records = new Records(application, source, unique);
+                records = new Records(application, source, sql, await OrderOfAsync(application.Languages[0], connection, cancel), unique);
             }
 
             return (records, problems);
@@ -54,7 +59,7 @@ public sealed class Records : IAsyncDisposable
         }
     }
 
-    /// <param name="page">Which page, from 0. The records are in the order of their first field.</param>
+    /// <param name="page">Which page, from 0. The records are in the order of their first field, as the first language of the application has it.</param>
     /// <exception cref="RefusedRecordException">No role allows it.</exception>
     public async Task<RecordPage> ListAsync(IReadOnlyCollection<string> roles, string entity, int page = 0, CancellationToken cancel = default)
     {
@@ -63,9 +68,9 @@ public sealed class Records : IAsyncDisposable
         var columns = string.Join(", ", fields.Select(field => Sql.Column(field.Name)));
         await using var command = _source.CreateCommand(
             $"""
-            SELECT count(*) FROM {Sql.Table(entity)};
-            SELECT {Sql.Id}, {Sql.Version}, {columns} FROM {Sql.Table(entity)}
-            ORDER BY {Sql.Column(fields[0].Name)}, {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
+            SELECT count(*) FROM {_sql.Table(entity)};
+            SELECT {Sql.Id}, {Sql.Version}, {columns} FROM {_sql.Table(entity)}
+            ORDER BY {Sql.Column(fields[0].Name)} COLLATE "{_order}", {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         await reader.ReadAsync(cancel);
@@ -93,7 +98,7 @@ public sealed class Records : IAsyncDisposable
         var values = await CheckedAsync(entity, id, Allowed(roles, RecordAction.Create, entity).Fields, entered, cancel);
         var columns = string.Concat(values.Keys.Select(field => $", {Sql.Column(field)}"));
         var places = string.Concat(values.Keys.Select((_, index) => $", ${index + 2}"));
-        await WriteAsync($"INSERT INTO {Sql.Table(entity)} ({Sql.Id}, {Sql.Version}{columns}) VALUES ($1, 1{places})", [id, .. values.Values], cancel);
+        await WriteAsync($"INSERT INTO {_sql.Table(entity)} ({Sql.Id}, {Sql.Version}{columns}) VALUES ($1, 1{places})", [id, .. values.Values], cancel);
         return new RecordVersion(id, 1);
     }
 
@@ -107,9 +112,9 @@ public sealed class Records : IAsyncDisposable
         var values = await CheckedAsync(entity, seen.Id, fields, entered, cancel);
         var changes = string.Concat(values.Keys.Select((field, index) => $", {Sql.Column(field)} = ${index + 3}"));
         if (await WriteAsync(
-            $"UPDATE {Sql.Table(entity)} SET {Sql.Version} = {Sql.Version} + 1{changes} WHERE {Sql.Id} = $1 AND {Sql.Version} = $2", [seen.Id, seen.Version, .. values.Values], cancel) == 0)
+            $"UPDATE {_sql.Table(entity)} SET {Sql.Version} = {Sql.Version} + 1{changes} WHERE {Sql.Id} = $1 AND {Sql.Version} = $2", [seen.Id, seen.Version, .. values.Values], cancel) == 0)
         {
-            await using var command = Command($"SELECT 1 FROM {Sql.Table(entity)} WHERE {Sql.Id} = $1", [seen.Id]);
+            await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1", [seen.Id]);
             throw new RefusedRecordException(await command.ExecuteScalarAsync(cancel) is null ? Refusal.NotFound : Refusal.Changed, []);
         }
 
@@ -117,6 +122,15 @@ public sealed class Records : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _source.DisposeAsync();
+
+    /// <summary>What PostgreSQL calls the order of a language, or the order that it has for all others.</summary>
+    private static async Task<string> OrderOfAsync(string language, NpgsqlConnection connection, CancellationToken cancel)
+    {
+        const string Others = "und-x-icu";
+        var own = $"{language}-x-icu";
+        await using var command = new NpgsqlCommand("SELECT 1 FROM pg_collation WHERE collname = $1", connection) { Parameters = { new() { Value = own } } };
+        return await command.ExecuteScalarAsync(cancel) is null ? Others : own;
+    }
 
     private Entity Allowed(IReadOnlyCollection<string> roles, RecordAction action, string entity) =>
         _application.May(roles, action, entity) ? _application.Entities[entity] : throw new RefusedRecordException(Refusal.NotAllowed, []);
@@ -128,7 +142,7 @@ public sealed class Records : IAsyncDisposable
         // Asked here too, so that a value that is taken is told together with all else that is wrong.
         foreach (var field in _application.Entities[entity].Fields.Where(field => field.Unique && values.GetValueOrDefault(field.Name) is not null))
         {
-            await using var command = Command($"SELECT 1 FROM {Sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} <> $2", [values[field.Name], id]);
+            await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} <> $2", [values[field.Name], id]);
             if (await command.ExecuteScalarAsync(cancel) is not null)
             {
                 problems.Add(new FieldProblem(field.Name, FieldProblemCode.Taken));

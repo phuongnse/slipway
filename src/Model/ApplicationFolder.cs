@@ -9,8 +9,12 @@ public static partial class ApplicationFolder
 {
     private const string Settings = "application.json";
 
-    // PostgreSQL cuts a name after 63 bytes without a word.
-    private const int LongestName = 60;
+    // The name of an application and that of a file. None of its letters can end the quotes of a name in SQL.
+    private const string NameForm = "[a-z][a-z0-9]*(-[a-z0-9]+)*";
+
+    // PostgreSQL cuts a name after 63 bytes without a word, and the longest that Slipway gives there is that of a rule:
+    // a field and " maxLength 2147483647".
+    private const int LongestName = 40;
 
     // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
     private const int LongestUnique = 500;
@@ -53,16 +57,18 @@ public static partial class ApplicationFolder
         {
             if (!files.Contains(Settings))
             {
-                Problems.Add(new Problem(ProblemCode.Missing, Settings, "", "This file is missing. It names the languages of the application."));
+                Problems.Add(new Problem(ProblemCode.Missing, Settings, "", "This file is missing. It says the name and the languages of the application."));
             }
 
-            var languages = Files("", file => file.Object(settings => settings.Required("languages", languages => languages.Set(Language), [])));
+            var (name, languages) = Files("", file => file.Object(settings => (
+                settings.Required("name", ApplicationName, ""),
+                settings.Required("languages", languages => languages.Set(Language), [])))).GetValueOrDefault("application", ("", []));
             // So far every problem is one of application.json. Only one at or under its languages puts them in doubt.
             var doubtful = Problems.Any(problem => $"{problem.Place}/".StartsWith("/languages/", StringComparison.Ordinal));
-            _languages = doubtful ? [] : languages.GetValueOrDefault("application") ?? [];
+            _languages = doubtful ? [] : languages;
             // From the names of the files, so that a mistake inside one gives no second problem where it is named.
             _entities = [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == "entities/").Select(match => match.Groups["name"].Value)];
-            var application = new Application(_languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role));
+            var application = new Application(name, _languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
@@ -184,6 +190,17 @@ public static partial class ApplicationFolder
             return name;
         }
 
+        private static string ApplicationName(JsonPlace place)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && (name.Length > LongestName || !Name().IsMatch(name)))
+            {
+                place.Say(ProblemCode.Value, $"The name of an application begins with a small letter and has only small letters and digits, with - between words, such as trade-permits, and at most {LongestName} of them.");
+            }
+
+            return name;
+        }
+
         private static string Language(JsonPlace place)
         {
             var language = place.Text();
@@ -201,8 +218,11 @@ public static partial class ApplicationFolder
 
     private static readonly IReadOnlyDictionary<string, string> _noLabel = new Dictionary<string, string>();
 
-    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>[a-z][a-z0-9]*(-[a-z0-9]+)*)\.json\z", RegexOptions.ExplicitCapture)]
+    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>" + NameForm + @")\.json\z", RegexOptions.ExplicitCapture)]
     private static partial Regex FileName();
+
+    [GeneratedRegex("^" + NameForm + @"\z")]
+    private static partial Regex Name();
 
     [GeneratedRegex(@"^[a-z][a-zA-Z0-9]*\z")]
     private static partial Regex FieldName();
