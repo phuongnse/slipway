@@ -1,0 +1,184 @@
+using Npgsql;
+using Slipway.Server.Data;
+
+namespace Slipway.Tests.Server.Data;
+
+public sealed class RecordsTests : IAsyncLifetime
+{
+    private static readonly string[] _reader = ["reader"];
+    private static readonly string[] _writer = ["writer"];
+
+    private string _database = "";
+    private Records _records = null!;
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    public async ValueTask InitializeAsync()
+    {
+        _database = await Postgres.NewDatabaseAsync();
+        _records = (await Records.OpenAsync(_database, Companies.With(Companies.Code, Companies.Name, Companies.TaxCode), Cancel)).Records!;
+    }
+
+    public ValueTask DisposeAsync() => _records.DisposeAsync();
+
+    [Fact]
+    public async Task A_record_is_kept_and_changed_in_the_fields_that_are_named()
+    {
+        var made = await CreateAsync("A1", "First");
+        var changed = await _records.UpdateAsync(_writer, "company", made, Companies.Entered(("name", "Second")), Cancel);
+
+        var page = await _records.ListAsync(_reader, "company", cancel: Cancel);
+
+        var record = Assert.Single(page.Records);
+        Assert.Equal(changed, record.Version);
+        Assert.Equal(new RecordVersion(made.Id, 2), changed);
+        Assert.Equal(Companies.Entered(("code", "A1"), ("name", "Second"), ("taxCode", null)), record.Values);
+    }
+
+    [Fact]
+    public async Task Only_what_a_role_allows_is_done()
+    {
+        var made = await CreateAsync("A1", "First");
+
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_writer, "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync([], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(["stranger"], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_reader, "product", cancel: Cancel));
+
+        // The right comes first: nobody learns from a refusal that the code is taken or the record is there.
+        await RefusedAsync(Refusal.NotAllowed, () => _records.CreateAsync(_reader, "company", Companies.Entered(("code", "A1")), Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.UpdateAsync(_reader, "company", made, Companies.Entered(("name", "")), Cancel));
+        Assert.Equal(1, (await _records.ListAsync(["stranger", "reader"], "company", cancel: Cancel)).Total);
+    }
+
+    [Fact]
+    public async Task Everything_that_is_wrong_is_told_at_once()
+    {
+        await CreateAsync("A1", "First");
+
+        var problems = await RefusedAsync(Refusal.Values, () => _records.CreateAsync(
+            _writer, "company", Companies.Entered(("code", "A1"), ("name", "Eleven char"), ("colour", "red")), Cancel));
+
+        Assert.Equal(
+            [new("name", FieldProblemCode.TooLong), new("colour", FieldProblemCode.Unknown), new("code", FieldProblemCode.Taken)],
+            problems);
+    }
+
+    [Theory]
+    [InlineData(null, FieldProblemCode.Missing)]
+    [InlineData(" \t", FieldProblemCode.Missing)]
+    [InlineData("a\0b", FieldProblemCode.NotText)]
+    [InlineData("eleven char", FieldProblemCode.TooLong)]
+    public async Task A_wrong_value_is_refused_when_adding_and_when_changing(string? name, FieldProblemCode code)
+    {
+        var made = await CreateAsync("A1", "First");
+        FieldProblem[] expected = [new("name", code)];
+
+        Assert.Equal(expected, await RefusedAsync(Refusal.Values, () => _records.CreateAsync(_writer, "company", Companies.Entered(("code", "B2"), ("name", name)), Cancel)));
+        Assert.Equal(expected, await RefusedAsync(Refusal.Values, () => _records.UpdateAsync(_writer, "company", made, Companies.Entered(("name", name)), Cancel)));
+        Assert.Equal(1, (await _records.ListAsync(_reader, "company", cancel: Cancel)).Total);
+    }
+
+    // Not a row of the theory above, since half a character does not survive the way of a test's data.
+    [Fact]
+    public async Task Half_a_character_is_refused() =>
+        Assert.Equal(
+            [new("name", FieldProblemCode.NotText)],
+            await RefusedAsync(Refusal.Values, () => _records.CreateAsync(_writer, "company", Companies.Entered(("code", "B2"), ("name", "a\ud800")), Cancel)));
+
+    [Fact]
+    public async Task The_same_text_is_kept_the_same_however_it_was_typed()
+    {
+        // "ế" as three characters and with spaces around it. Ten characters are not too long, whatever they take in memory.
+        await CreateAsync(" e\u0302\u0301 ", "😀😀😀😀😀😀😀😀😀😀");
+
+        Assert.Equal("\u1ebf", Assert.Single((await _records.ListAsync(_reader, "company", cancel: Cancel)).Records).Values["code"]);
+        Assert.Equal([new("code", FieldProblemCode.Taken)], await RefusedAsync(Refusal.Values, () => CreateAsync("\u1ebf", "Second")));
+    }
+
+    [Fact]
+    public async Task Many_records_may_have_no_value_in_a_field_that_is_unique()
+    {
+        await CreateAsync("A1", "First");
+        await CreateAsync("B2", "Second");
+
+        Assert.Equal(2, (await _records.ListAsync(_reader, "company", cancel: Cancel)).Total);
+    }
+
+    [Fact]
+    public async Task The_second_of_two_changes_does_not_overwrite_the_first()
+    {
+        var seen = await CreateAsync("A1", "First");
+
+        var outcomes = await Task.WhenAll(Enumerable.Range(0, 8).Select(index =>
+            OutcomeAsync(() => _records.UpdateAsync(_writer, "company", seen, Companies.Entered(("name", $"Name {index}")), Cancel))));
+
+        Assert.Single(outcomes, outcome => outcome is null);
+        Assert.Equal(7, outcomes.Count(outcome => outcome?.Refusal == Refusal.Changed));
+        await RefusedAsync(Refusal.NotFound, () => _records.UpdateAsync(_writer, "company", new(Guid.NewGuid(), 1), Companies.Entered(("name", "Other")), Cancel));
+    }
+
+    [Fact]
+    public async Task A_code_that_somebody_else_adds_in_the_same_moment_is_taken()
+    {
+        // Another one has written the code and not finished: it is not to be seen yet, and only the database can know.
+        await using var source = NpgsqlDataSource.Create(_database);
+        await using var other = await source.OpenConnectionAsync(Cancel);
+        await using var transaction = await other.BeginTransactionAsync(Cancel);
+        await using (var insert = new NpgsqlCommand("INSERT INTO records.company (_id, _version, code, name) VALUES (gen_random_uuid(), 1, 'A1', 'Other')", other))
+        {
+            await insert.ExecuteNonQueryAsync(Cancel);
+        }
+
+        var adding = CreateAsync("A1", "First");
+        await WaitUntilOneWaitsAsync(source);
+        await transaction.CommitAsync(Cancel);
+
+        Assert.Equal([new("code", FieldProblemCode.Taken)], await RefusedAsync(Refusal.Values, () => adding));
+    }
+
+    [Fact]
+    public async Task A_list_comes_in_pages_in_the_order_of_the_first_field()
+    {
+        await Postgres.RunAsync(_database, "INSERT INTO records.company (_id, _version, code, name) SELECT gen_random_uuid(), 1, 'C' || lpad(n::text, 3, '0'), 'Name' FROM generate_series(60, 1, -1) n");
+
+        var first = await _records.ListAsync(_reader, "company", 0, Cancel);
+        var second = await _records.ListAsync(_reader, "company", 1, Cancel);
+
+        Assert.Equal((60, 60), (first.Total, second.Total));
+        Assert.Equal(Enumerable.Range(1, 60).Select(number => $"C{number:000}"), first.Records.Concat(second.Records).Select(record => record.Values["code"]));
+        Assert.Equal(Records.PageSize, first.Records.Count);
+    }
+
+    private Task<RecordVersion> CreateAsync(string code, string name) => _records.CreateAsync(_writer, "company", Companies.Entered(("code", code), ("name", name)), Cancel);
+
+    /// <summary>Waits for the moment itself, which PostgreSQL knows, and not for some time.</summary>
+    private static async Task WaitUntilOneWaitsAsync(NpgsqlDataSource source)
+    {
+        await using var command = source.CreateCommand("SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'");
+        while (await command.ExecuteScalarAsync(Cancel) is 0L)
+        {
+            await Task.Delay(10, Cancel);
+        }
+    }
+
+    private static async Task<IReadOnlyList<FieldProblem>> RefusedAsync(Refusal refusal, Func<Task> act)
+    {
+        var refused = await Assert.ThrowsAsync<RefusedRecordException>(act);
+        Assert.Equal(refusal, refused.Refusal);
+        return refused.Problems;
+    }
+
+    private static async Task<RefusedRecordException?> OutcomeAsync(Func<Task> act)
+    {
+        try
+        {
+            await act();
+            return null;
+        }
+        catch (RefusedRecordException refused)
+        {
+            return refused;
+        }
+    }
+}

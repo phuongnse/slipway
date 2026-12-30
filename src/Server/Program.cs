@@ -2,7 +2,7 @@ using Slipway.Server;
 
 try
 {
-    await using var app = SlipwayServer.Build(args);
+    await using var app = await SlipwayServer.BuildAsync(args);
     await app.RunAsync();
     return 0;
 }

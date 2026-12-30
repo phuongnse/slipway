@@ -27,6 +27,15 @@ public class StartTests
     [Fact]
     public async Task Without_an_application_nothing_runs() => Assert.Equal(1, (await RunAsync()).Code);
 
+    [Fact]
+    public async Task Without_its_database_an_application_does_not_run()
+    {
+        var application = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+
+        Assert.Equal(1, (await RunAsync("--application", application)).Code);
+        Assert.Equal(1, (await RunAsync("--application", application, "--database", "Host=127.0.0.1;Port=1;Username=nobody")).Code);
+    }
+
     /// <summary>Runs the program itself, as somebody does who starts it.</summary>
     private static async Task<(int Code, string Errors)> RunAsync(params string[] args)
     {

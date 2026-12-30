@@ -9,6 +9,10 @@
     {
       "name": "node",
       "install": "Get it from https://nodejs.org"
+    },
+    {
+      "name": "docker",
+      "install": "Get it from https://docs.docker.com/get-docker"
     }
   ],
   "checks": [

@@ -7,7 +7,12 @@ public sealed record Application(
     IReadOnlyList<string> Languages,
     IReadOnlyDictionary<string, Entity> Entities,
     IReadOnlyDictionary<string, Page> Pages,
-    IReadOnlyDictionary<string, Role> Roles);
+    IReadOnlyDictionary<string, Role> Roles)
+{
+    /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
+    public bool May(IEnumerable<string> roles, RecordAction action, string entity) =>
+        roles.Any(name => Roles.TryGetValue(name, out var role) && role.Records.Any(grant => grant.Entity == entity && grant.May.Contains(action)));
+}
 
 /// <summary>A kind of record. A label has one text for each language of the application.</summary>
 public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields);

@@ -16,7 +16,7 @@ public enum ProblemCode
     /// <summary>It is there, and nothing knows it.</summary>
     Unknown,
 
-    /// <summary>It is not JSON.</summary>
+    /// <summary>It cannot be read: it is not JSON, not UTF-8, or names a character that no text can hold.</summary>
     Json,
 
     /// <summary>The value is of another kind than the one that belongs there, or not one of those that do.</summary>
@@ -24,4 +24,7 @@ public enum ProblemCode
 
     /// <summary>It is there twice.</summary>
     Twice,
+
+    /// <summary>What the database holds does not fit it, or cannot be asked.</summary>
+    Database,
 }

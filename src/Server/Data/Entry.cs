@@ -1,0 +1,50 @@
+using Slipway.Model;
+
+namespace Slipway.Server.Data;
+
+/// <summary>What somebody entered for the fields of a record. This is the one place that says how it is read and when it is wrong.</summary>
+internal static class Entry
+{
+    /// <param name="fields">The fields that are to be written. One that nothing was entered for is empty.</param>
+    /// <param name="entered">What was entered for each field, by its name.</param>
+    /// <returns>What is to be kept for each field, and everything that is wrong.</returns>
+    public static (Dictionary<string, string?> Values, List<FieldProblem> Problems) Read(IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered)
+    {
+        var values = new Dictionary<string, string?>();
+        var problems = new List<FieldProblem>();
+        foreach (var field in fields)
+        {
+            var (value, problem) = Read(field, entered.GetValueOrDefault(field.Name));
+            values[field.Name] = value;
+            if (problem is { } code)
+            {
+                problems.Add(new FieldProblem(field.Name, code));
+            }
+        }
+
+        problems.AddRange(entered.Keys.Where(name => !values.ContainsKey(name)).Select(name => new FieldProblem(name, FieldProblemCode.Unknown)));
+        return (values, problems);
+    }
+
+    private static (string? Value, FieldProblemCode? Problem) Read(Field field, string? entered)
+    {
+        string text;
+        try
+        {
+            // The same letter can be written in two ways, such as ế as one character or as three. Only one is kept.
+            text = (entered ?? "").Normalize().Trim();
+        }
+        catch (ArgumentException)
+        {
+            return (null, FieldProblemCode.NotText); // It has half a character.
+        }
+
+        return text switch
+        {
+            "" => (null, field.Required ? FieldProblemCode.Missing : null),
+            _ when text.Contains('\0', StringComparison.Ordinal) => (null, FieldProblemCode.NotText), // PostgreSQL cannot hold it.
+            _ when text.EnumerateRunes().Count() > field.MaxLength => (null, FieldProblemCode.TooLong),
+            _ => (text, null),
+        };
+    }
+}

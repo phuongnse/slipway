@@ -1,17 +1,21 @@
 using System.Net;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
 using Slipway.Server;
+using Slipway.Server.Data;
 
 namespace Slipway.Tests.Server;
 
 public sealed partial class PageTests : IAsyncLifetime
 {
-    private readonly WebApplication _app = SlipwayServer.Build(["--urls", "http://127.0.0.1:0", "--application", Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits")]);
     private readonly HttpClient _client = new();
+    private WebApplication _app = null!;
 
     public async ValueTask InitializeAsync()
     {
+        var sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+        _app = await SlipwayServer.BuildAsync(["--urls", "http://127.0.0.1:0", "--application", sample, "--database", await Postgres.NewDatabaseAsync()]);
         await _app.StartAsync();
         _client.BaseAddress = new Uri(_app.Urls.Single());
     }
@@ -46,6 +50,10 @@ public sealed partial class PageTests : IAsyncLifetime
     [Fact]
     public async Task An_address_that_does_not_exist_is_not_found() =>
         Assert.Equal(HttpStatusCode.NotFound, await AskAsync("/nothing-here"));
+
+    [Fact]
+    public async Task The_records_of_the_application_can_be_kept() =>
+        Assert.Equal(0, (await _app.Services.GetRequiredService<Records>().ListAsync(["officer"], "company", cancel: TestContext.Current.CancellationToken)).Total);
 
     private async Task<HttpStatusCode> AskAsync(string address)
     {
