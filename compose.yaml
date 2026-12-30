@@ -1,0 +1,11 @@
+# What Slipway needs beside itself, for trying it out on your own machine.
+name: slipway-try
+services:
+  postgres:
+    image: postgres:18-alpine
+    environment: { POSTGRES_USER: slipway, POSTGRES_PASSWORD: only-for-trying }
+    ports: ["127.0.0.1:54320:5432"]
+    volumes: ["postgres:/var/lib/postgresql"]
+    healthcheck: { test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "slipway"], interval: 1s, retries: 60 }
+volumes:
+  postgres:

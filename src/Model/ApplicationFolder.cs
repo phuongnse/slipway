@@ -9,6 +9,15 @@ public static partial class ApplicationFolder
 {
     private const string Settings = "application.json";
 
+    // PostgreSQL cuts a name after 63 bytes without a word.
+    private const int LongestName = 60;
+
+    // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
+    private const int LongestUnique = 500;
+
+    // PostgreSQL gives every table columns of its own with these names, and takes no second one.
+    private static readonly string[] _namesOfPostgres = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
+
     // Strict, or a letter that is broken would be replaced without a word.
     private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
 
@@ -60,6 +69,11 @@ public static partial class ApplicationFolder
                     "An application has no such file. Beside application.json it has .json files in entities, pages and roles, with names such as import-permit.json."));
             }
 
+            foreach (var file in files.Where(file => FileName().Match(file).Groups["name"].Length > LongestName))
+            {
+                Problems.Add(new Problem(ProblemCode.Value, file, "", $"The name of a file has at most {LongestName} letters before .json."));
+            }
+
             return application;
         }
 
@@ -107,20 +121,33 @@ public static partial class ApplicationFolder
                 entity.Required("fields", fields => fields.List(field => Field(field, names)), []));
         });
 
-        private Field Field(JsonPlace place, HashSet<string> names) => place.Object(field => new Field(
-            field.Required("name", name => Named(name, names), ""),
-            field.Required("label", Label, _noLabel),
-            field.Required("type", type => type.OneOf(("text", FieldType.Text)), default),
-            field.Optional("required", required => required.YesOrNo(), false),
-            field.Optional("unique", unique => unique.YesOrNo(), false),
-            field.Optional("maxLength", length => length.Count(), (int?)null)));
+        private Field Field(JsonPlace place, HashSet<string> names) => place.Object(properties =>
+        {
+            var field = new Field(
+                properties.Required("name", name => Named(name, names), ""),
+                properties.Required("label", Label, _noLabel),
+                properties.Required("type", type => type.OneOf(("text", FieldType.Text)), default),
+                properties.Optional("required", required => required.YesOrNo(), false),
+                properties.Optional("unique", unique => unique.YesOrNo(), false),
+                properties.Optional("maxLength", length => length.Count(), (int?)null));
+            if (field.Unique && field.MaxLength is null or > LongestUnique)
+            {
+                place.Say(ProblemCode.Value, $"A field that is unique needs a \"maxLength\" of at most {LongestUnique}.");
+            }
+
+            return field;
+        });
 
         private static string Named(JsonPlace place, HashSet<string> names)
         {
             var name = place.Text();
-            if (name.Length > 0 && !FieldName().IsMatch(name))
+            if (name.Length > 0 && (name.Length > LongestName || !FieldName().IsMatch(name)))
             {
-                place.Say(ProblemCode.Value, "The name of a field begins with a small letter and has only letters and digits, such as validFrom.");
+                place.Say(ProblemCode.Value, $"The name of a field begins with a small letter and has only letters and digits, such as validFrom, and at most {LongestName} of them.");
+            }
+            else if (_namesOfPostgres.Contains(name))
+            {
+                place.Say(ProblemCode.Value, $"The database keeps something of its own under \"{name}\". Give the field another name.");
             }
             else if (name.Length > 0 && !names.Add(name))
             {

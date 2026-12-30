@@ -4,6 +4,7 @@
     <EnableDefaultRunWorkingDirectory>false</EnableDefaultRunWorkingDirectory>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Npgsql" />
     <ProjectReference Include="../Model/Slipway.Model.csproj" />
   </ItemGroup>
   <!-- The page, once scripts/build.sh has built it. -->
