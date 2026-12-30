@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 
 public sealed partial class PageTests : IAsyncLifetime
 {
-    private readonly WebApplication _app = SlipwayServer.Build(["--urls", "http://127.0.0.1:0"]);
+    private readonly WebApplication _app = SlipwayServer.Build(["--urls", "http://127.0.0.1:0", "--application", Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits")]);
     private readonly HttpClient _client = new();
 
     public async ValueTask InitializeAsync()

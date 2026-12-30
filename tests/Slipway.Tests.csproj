@@ -9,6 +9,11 @@
     <Using Include="Xunit" />
   </ItemGroup>
   <ItemGroup>
+    <ProjectReference Include="../src/Model/Slipway.Model.csproj" />
     <ProjectReference Include="../src/Server/Slipway.Server.csproj" />
+  </ItemGroup>
+  <!-- The application that the tests run. -->
+  <ItemGroup>
+    <Content Include="../samples/**" LinkBase="samples" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

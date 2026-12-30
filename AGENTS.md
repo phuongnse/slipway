@@ -1,6 +1,6 @@
 # Working on Slipway
 
-[README.md](README.md) says what Slipway is. So far there is only a server that shows one page.
+[README.md](README.md) says what Slipway is. So far a server reads the folder of an application, refuses to run when something is wrong with it, and shows one page that knows nothing of it yet.
 
 This guide says only what exists. Ideas for later are issues.
 
@@ -22,9 +22,11 @@ The name of a test is a sentence with underscores that says what is true: `An_ad
 
 | Job | Where |
 |---|---|
+| What the files of an application look like, reading and checking them | `src/Model/` |
 | The server | `src/Server/` |
 | What the browser shows | `web/` |
-| Tests of what Slipway does | `tests/Server/`, `tests/Slipway.Tests.csproj` |
+| The application that proves the platform | `samples/` |
+| Tests of what Slipway does | `tests/Model/`, `tests/Server/`, `tests/Slipway.Tests.csproj` |
 | Tests of what holds for the whole repository | `tests/Rules/` |
 | Build, lint and test | `scripts/` |
 | .NET projects, versions and libraries | `Slipway.slnx`, `global.json`, `Directory.Build.props`, `Directory.Packages.props` |
