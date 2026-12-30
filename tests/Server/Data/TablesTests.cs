@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Npgsql;
 using Slipway.Model;
 using Slipway.Server.Data;
@@ -54,6 +55,17 @@ public class TablesTests
 
         // As before: no "code", and the same name may be there again.
         await AddCompanyAsync(database, before, ("name", "Same"));
+    }
+
+    [Fact]
+    public async Task A_text_too_long_to_become_unique_is_told_like_any_broken_rule()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var loose = Companies.Name with { MaxLength = null };
+        // Random, or PostgreSQL would press it small enough for an index.
+        await AddCompanyAsync(database, Companies.With(loose), ("name", Convert.ToBase64String(RandomNumberGenerator.GetBytes(6000))));
+
+        Assert.Equal([("entities/company.json", "/fields/0")], await ProblemsAsync(database, Companies.With(loose with { Unique = true, MaxLength = 500 })));
     }
 
     [Fact]

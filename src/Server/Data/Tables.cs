@@ -97,8 +97,9 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(name), place,
                     $"The database has records that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct those records, then set it again."));
             }
-            else
+            else if (_problems.Count == 0)
             {
+                // After a problem nothing is kept, and adding a rule to records with one can fail: an index takes no very long text.
                 await RunAsync($"ALTER TABLE {table} ADD {rule.Constraint}", cancel);
             }
         }

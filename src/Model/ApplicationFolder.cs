@@ -9,6 +9,9 @@ public static partial class ApplicationFolder
 {
     private const string Settings = "application.json";
 
+    // The name of an application and that of a file. None of its letters can end the quotes of a name in SQL.
+    private const string NameForm = "[a-z][a-z0-9]*(-[a-z0-9]+)*";
+
     // PostgreSQL cuts a name after 63 bytes without a word, and the longest that Slipway gives there is that of a rule:
     // a field and " maxLength 2147483647".
     private const int LongestName = 40;
@@ -192,7 +195,7 @@ public static partial class ApplicationFolder
             var name = place.Text();
             if (name.Length > 0 && (name.Length > LongestName || !Name().IsMatch(name)))
             {
-                place.Say(ProblemCode.Value, $"The name of an application has only small letters and digits, with - between words, such as trade-permits, and at most {LongestName} of them.");
+                place.Say(ProblemCode.Value, $"The name of an application begins with a small letter and has only small letters and digits, with - between words, such as trade-permits, and at most {LongestName} of them.");
             }
 
             return name;
@@ -215,10 +218,10 @@ public static partial class ApplicationFolder
 
     private static readonly IReadOnlyDictionary<string, string> _noLabel = new Dictionary<string, string>();
 
-    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>[a-z][a-z0-9]*(-[a-z0-9]+)*)\.json\z", RegexOptions.ExplicitCapture)]
+    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>" + NameForm + @")\.json\z", RegexOptions.ExplicitCapture)]
     private static partial Regex FileName();
 
-    [GeneratedRegex(@"^[a-z][a-z0-9]*(-[a-z0-9]+)*\z")]
+    [GeneratedRegex("^" + NameForm + @"\z")]
     private static partial Regex Name();
 
     [GeneratedRegex(@"^[a-z][a-zA-Z0-9]*\z")]
