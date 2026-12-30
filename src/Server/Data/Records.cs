@@ -27,40 +27,31 @@ public sealed class Records : IAsyncDisposable
     public static async Task<(Records? Records, IReadOnlyList<Problem> Problems)> OpenAsync(string database, Application application, CancellationToken cancel = default)
     {
         NpgsqlDataSource? source = null;
-        NpgsqlConnection connection;
+        Records? records = null;
         try
         {
             source = NpgsqlDataSource.Create(database);
-            connection = await source.OpenConnectionAsync(cancel);
+            await using var connection = await source.OpenConnectionAsync(cancel);
+            var (unique, problems) = await new Tables(application, connection).FitAsync(cancel);
+            if (problems.Count == 0)
+            {
+                records = new Records(application, source, unique);
+            }
+
+            return (records, problems);
         }
         catch (Exception problem) when (problem is NpgsqlException or ArgumentException)
         {
-            await (source?.DisposeAsync() ?? default);
-            return (null, [new Problem(ProblemCode.Database, "", "", $"The database cannot be opened. {problem.Message}")]);
+            return (null, [new Problem(ProblemCode.Database, "", "", $"The database cannot be used. {problem.Message}")]);
         }
-
-        IReadOnlyDictionary<string, string> unique;
-        IReadOnlyList<Problem> problems;
-        try
+        finally
         {
-            await using (connection)
+            // The records close it later. Without them nobody would.
+            if (records is null && source is not null)
             {
-                (unique, problems) = await new Tables(application, connection).FitAsync(cancel);
+                await source.DisposeAsync();
             }
         }
-        catch
-        {
-            await source.DisposeAsync();
-            throw;
-        }
-
-        if (problems.Count > 0)
-        {
-            await source.DisposeAsync();
-            return (null, problems);
-        }
-
-        return (new Records(application, source, unique), []);
     }
 
     /// <param name="page">Which page, from 0. The records are in the order of their first field.</param>

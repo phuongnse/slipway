@@ -1,7 +1,10 @@
 namespace Slipway.Model;
 
 /// <summary>Something in an application that has to change before it can run.</summary>
-/// <param name="File">The file in the folder of the application, or nothing when the folder itself is the problem.</param>
+/// <param name="File">
+/// The file in the folder of the application that the problem is about. It may be one that is gone, when the database
+/// still has what it described. Nothing when the problem is about no file, such as a folder or a database that cannot be opened.
+/// </param>
 /// <param name="Place">A JSON Pointer into the file, or nothing when the problem is with all of it.</param>
 public sealed record Problem(ProblemCode Code, string File, string Place, string Message)
 {
@@ -25,6 +28,6 @@ public enum ProblemCode
     /// <summary>It is there twice.</summary>
     Twice,
 
-    /// <summary>What the database holds does not fit it, or cannot be asked.</summary>
+    /// <summary>What the database holds does not fit it, or the database cannot be used.</summary>
     Database,
 }

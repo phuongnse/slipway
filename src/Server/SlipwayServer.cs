@@ -27,9 +27,10 @@ public static class SlipwayServer
             throw new RefusedApplicationException(problems);
         }
 
-        // Made by the services, so that they close it when the server ends.
         builder.Services.AddSingleton(_ => records);
         var app = builder.Build();
+        // The services close only what they have handed out, so the records are asked for here.
+        app.Services.GetRequiredService<Records>();
         app.UseStaticFiles();
         app.MapGet("/", (HttpContext context) =>
         {

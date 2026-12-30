@@ -15,6 +15,9 @@ public static partial class ApplicationFolder
     // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
     private const int LongestUnique = 500;
 
+    // PostgreSQL gives every table columns of its own with these names, and takes no second one.
+    private static readonly string[] _namesOfPostgres = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
+
     // Strict, or a letter that is broken would be replaced without a word.
     private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
 
@@ -141,6 +144,10 @@ public static partial class ApplicationFolder
             if (name.Length > 0 && (name.Length > LongestName || !FieldName().IsMatch(name)))
             {
                 place.Say(ProblemCode.Value, $"The name of a field begins with a small letter and has only letters and digits, such as validFrom, and at most {LongestName} of them.");
+            }
+            else if (_namesOfPostgres.Contains(name))
+            {
+                place.Say(ProblemCode.Value, $"The database keeps something of its own under \"{name}\". Give the field another name.");
             }
             else if (name.Length > 0 && !names.Add(name))
             {

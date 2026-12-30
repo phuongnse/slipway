@@ -1,3 +1,4 @@
+using Npgsql;
 using Slipway.Model;
 using Slipway.Server.Data;
 
@@ -74,11 +75,26 @@ public class TablesTests
 
     [Theory]
     [InlineData("Host=127.0.0.1;Port=1;Username=nobody")]
+    [InlineData("Host=nowhere.invalid;Username=nobody")]
     [InlineData("this is no way to connect")]
     public async Task A_database_that_cannot_be_opened_is_a_problem(string database)
     {
         var (_, problems) = await Records.OpenAsync(database, Companies.With(Companies.Code), TestContext.Current.CancellationToken);
 
+        Assert.Equal(ProblemCode.Database, Assert.Single(problems).Code);
+    }
+
+    [Fact]
+    public async Task A_database_that_refuses_to_make_the_tables_is_a_problem()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var user = $"u{Guid.NewGuid():n}";
+        await Postgres.RunAsync(database, $"CREATE ROLE {user} LOGIN PASSWORD 'only-for-testing'");
+        var asUser = new NpgsqlConnectionStringBuilder(database) { Username = user, Password = "only-for-testing" }.ConnectionString;
+
+        var (records, problems) = await Records.OpenAsync(asUser, Companies.With(Companies.Code), TestContext.Current.CancellationToken);
+
+        Assert.Null(records);
         Assert.Equal(ProblemCode.Database, Assert.Single(problems).Code);
     }
 

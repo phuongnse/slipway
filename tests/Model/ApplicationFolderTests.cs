@@ -56,6 +56,7 @@ public sealed class ApplicationFolderTests : IDisposable
         { Officer, """{ "records": [{ "entity": "company", "may": ["delete"] }] }""", ProblemCode.Value, "/records/0/may/0" },
         { Officer, """{ "records": [{ "entity": "company", "may": ["delete", "read"] }] }""", ProblemCode.Value, "/records/0/may/0" },
         { Company, Entity($$"""{ "name": "{{new string('a', 61)}}", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
+        { Company, Entity($$"""{ "name": "xmin", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true }"""), ProblemCode.Value, "/fields/0" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true, "maxLength": 501 }"""), ProblemCode.Value, "/fields/0" },
         { $"entities/{new string('a', 61)}.json", Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "" },

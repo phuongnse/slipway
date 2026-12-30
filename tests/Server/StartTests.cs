@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Npgsql;
 using Slipway.Server;
 
 namespace Slipway.Tests.Server;
@@ -34,6 +35,27 @@ public class StartTests
 
         Assert.Equal(1, (await RunAsync("--application", application)).Code);
         Assert.Equal(1, (await RunAsync("--application", application, "--database", "Host=127.0.0.1;Port=1;Username=nobody")).Code);
+    }
+
+    [Fact(Timeout = 60_000)]
+    public async Task The_connections_to_the_database_are_closed_when_the_server_ends()
+    {
+        var application = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+        // With a pool, as somebody has who starts it.
+        var database = new NpgsqlConnectionStringBuilder(await Postgres.NewDatabaseAsync()) { Pooling = true }.ConnectionString;
+
+        await using (await SlipwayServer.BuildAsync(["--application", application, "--database", database]))
+        {
+        }
+
+        // PostgreSQL takes a moment to see that a connection is closed.
+        await using var source = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(database) { Database = "postgres", Pooling = false }.ConnectionString);
+        await using var command = source.CreateCommand("SELECT count(*) FROM pg_stat_activity WHERE datname = $1");
+        command.Parameters.Add(new NpgsqlParameter { Value = new NpgsqlConnectionStringBuilder(database).Database });
+        while (await command.ExecuteScalarAsync(TestContext.Current.CancellationToken) is not 0L)
+        {
+            await Task.Delay(10, TestContext.Current.CancellationToken);
+        }
     }
 
     /// <summary>Runs the program itself, as somebody does who starts it.</summary>

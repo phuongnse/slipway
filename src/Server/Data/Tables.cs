@@ -4,8 +4,9 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// Makes the tables fit an application. It only ever adds. When something is there that the application does not have,
-/// or a record breaks a rule, that is a problem, and nothing is changed.
+/// Makes the tables fit an application. It never removes a table, a column or a record: all that it drops is the unique
+/// rule of a field that no longer has it. When something is there that the application does not have, or a record breaks
+/// a rule, that is a problem, and nothing is changed.
 /// </summary>
 internal sealed class Tables(Application application, NpgsqlConnection connection)
 {
