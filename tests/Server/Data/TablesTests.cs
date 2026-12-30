@@ -148,8 +148,8 @@ public class TablesTests
     }
 
     [Theory]
-    [InlineData("vi", "An Ân Bình Dung Đức Zung")]
-    [InlineData("zz", "An Ân Bình Đức Dung Zung")] // No such language, so the order for all others.
+    [InlineData("vi", "A Â B DB ĐA Z")]
+    [InlineData("zz", "A Â B ĐA DB Z")] // No such language, so the order for all others.
     public async Task A_list_is_in_the_order_of_the_first_language(string language, string expected)
     {
         await using var records = await OpenAsync(await Postgres.NewDatabaseAsync(), Companies.With(Companies.Name) with { Languages = [language, "en"] });
