@@ -36,6 +36,14 @@ public sealed partial class PageTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_browser_asks_for_the_page_each_time_so_that_it_never_loads_files_that_are_gone()
+    {
+        using var answer = await _client.GetAsync("/", TestContext.Current.CancellationToken);
+
+        Assert.True(answer.Headers.CacheControl?.NoCache);
+    }
+
+    [Fact]
     public async Task An_address_that_does_not_exist_is_not_found() =>
         Assert.Equal(HttpStatusCode.NotFound, await AskAsync("/nothing-here"));
 

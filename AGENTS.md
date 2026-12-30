@@ -1,8 +1,8 @@
 # Working on Slipway
 
-Slipway is a platform for building business applications. An application is a set of files that is checked before it runs, not a program of its own. People build it in Studio or with an AI agent, and both go the same way.
+[README.md](README.md) says what Slipway is. So far there is only a server that shows one page.
 
-So far there is only the frame: a server that shows one page. This guide says only what exists. Ideas for later are issues.
+This guide says only what exists. Ideas for later are issues.
 
 ## Verify
 

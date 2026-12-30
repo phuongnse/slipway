@@ -8,7 +8,10 @@ You describe an application: its data, its screens and who may do what. Slipway 
 
 ## Try it
 
-You need [.NET 10](https://dotnet.microsoft.com/download) and [Node.js](https://nodejs.org) 22.12 or newer.
+You need two things:
+
+- **The .NET SDK 10.0.3xx**, such as 10.0.300. Other versions of .NET 10 do not work. Pick it from the [list of downloads](https://dotnet.microsoft.com/download/dotnet/10.0).
+- **[Node.js](https://nodejs.org)** 22.12 or newer.
 
 ```sh
 scripts/build.sh
