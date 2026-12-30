@@ -125,7 +125,7 @@ public sealed class RecordsTests : IAsyncLifetime
         await using var source = NpgsqlDataSource.Create(_database);
         await using var other = await source.OpenConnectionAsync(Cancel);
         await using var transaction = await other.BeginTransactionAsync(Cancel);
-        await using (var insert = new NpgsqlCommand("INSERT INTO records.company (_id, _version, code, name) VALUES (gen_random_uuid(), 1, 'A1', 'Other')", other))
+        await using (var insert = new NpgsqlCommand($"INSERT INTO {Companies.Table("company")} (_id, _version, code, name) VALUES (gen_random_uuid(), 1, 'A1', 'Other')", other))
         {
             await insert.ExecuteNonQueryAsync(Cancel);
         }
@@ -140,7 +140,7 @@ public sealed class RecordsTests : IAsyncLifetime
     [Fact]
     public async Task A_list_comes_in_pages_in_the_order_of_the_first_field()
     {
-        await Postgres.RunAsync(_database, "INSERT INTO records.company (_id, _version, code, name) SELECT gen_random_uuid(), 1, 'C' || lpad(n::text, 3, '0'), 'Name' FROM generate_series(60, 1, -1) n");
+        await Postgres.RunAsync(_database, $"INSERT INTO {Companies.Table("company")} (_id, _version, code, name) SELECT gen_random_uuid(), 1, 'C' || lpad(n::text, 3, '0'), 'Name' FROM generate_series(60, 1, -1) n");
 
         var first = await _records.ListAsync(_reader, "company", 0, Cancel);
         var second = await _records.ListAsync(_reader, "company", 1, Cancel);

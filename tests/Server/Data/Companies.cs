@@ -11,7 +11,11 @@ internal static class Companies
 
     private static Dictionary<string, string> Label => new() { ["en"] = "Label" };
 
+    /// <summary>Where the records of an entity lie, for a test that reaches around Slipway.</summary>
+    public static string Table(string entity) => $"\"app-companies\".\"{entity}\"";
+
     public static Application With(params Field[] fields) => new(
+        "companies",
         ["en"],
         new Dictionary<string, Entity> { ["company"] = new(Label, fields) },
         new Dictionary<string, Page>(),

@@ -12,7 +12,7 @@ public sealed class ApplicationFolderTests : IDisposable
 
     private static readonly Dictionary<string, string> _files = new()
     {
-        ["application.json"] = """{ "languages": ["vi", "en"] }""",
+        ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"] }""",
         [Company] = Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""),
         [Companies] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""",
         [Officer] = """{ "records": [{ "entity": "company", "may": ["read"] }] }""",
@@ -23,13 +23,16 @@ public sealed class ApplicationFolderTests : IDisposable
     /// <summary>A file, what it says instead, and the one problem that comes of it with its place.</summary>
     public static TheoryData<string, string, ProblemCode, string> Mistakes => new()
     {
-        { "application.json", """{ "languages": [] }""", ProblemCode.Value, "/languages" },
-        { "application.json", """{ "languages": ["vi", "en", "vi"] }""", ProblemCode.Twice, "/languages/2" },
-        { "application.json", """{ "languages": ["vi", "english"] }""", ProblemCode.Value, "/languages/1" },
-        { "application.json", "{ }", ProblemCode.Missing, "" },
-        { "application.json", """{ "languages": ["vi", "en"], "language": "vi" }""", ProblemCode.Unknown, "/language" },
-        { "application.json", """{ "languages": ["vi", "en"], }""", ProblemCode.Json, "" },
-        { "application.json", """{ "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Twice, "/languages" },
+        { "application.json", """{ "name": "permits", "languages": [] }""", ProblemCode.Value, "/languages" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en", "vi"] }""", ProblemCode.Twice, "/languages/2" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "english"] }""", ProblemCode.Value, "/languages/1" },
+        { "application.json", """{ "name": "permits" }""", ProblemCode.Missing, "" },
+        { "application.json", """{ "languages": ["vi", "en"] }""", ProblemCode.Missing, "" },
+        { "application.json", """{ "name": "Trade permits", "languages": ["vi", "en"] }""", ProblemCode.Value, "/name" },
+        { "application.json", $$"""{ "name": "{{new string('a', 41)}}", "languages": ["vi", "en"] }""", ProblemCode.Value, "/name" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "language": "vi" }""", ProblemCode.Unknown, "/language" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], }""", ProblemCode.Json, "" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Twice, "/languages" },
         { "application.json", "[]", ProblemCode.Value, "" },
         { Company, $$"""{ {{Label}}, "fields": [] }""", ProblemCode.Value, "/fields" },
         { Company, """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""", ProblemCode.Missing, "/label" },
@@ -55,11 +58,11 @@ public sealed class ApplicationFolderTests : IDisposable
         { Officer, """{ "records": [{ "entity": "person", "may": ["read"] }] }""", ProblemCode.Unknown, "/records/0/entity" },
         { Officer, """{ "records": [{ "entity": "company", "may": ["delete"] }] }""", ProblemCode.Value, "/records/0/may/0" },
         { Officer, """{ "records": [{ "entity": "company", "may": ["delete", "read"] }] }""", ProblemCode.Value, "/records/0/may/0" },
-        { Company, Entity($$"""{ "name": "{{new string('a', 61)}}", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
+        { Company, Entity($$"""{ "name": "{{new string('a', 41)}}", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
         { Company, Entity($$"""{ "name": "xmin", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true }"""), ProblemCode.Value, "/fields/0" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true, "maxLength": 501 }"""), ProblemCode.Value, "/fields/0" },
-        { $"entities/{new string('a', 61)}.json", Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "" },
+        { $"entities/{new string('a', 41)}.json", Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },
         { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
@@ -74,7 +77,8 @@ public sealed class ApplicationFolderTests : IDisposable
         var (application, problems) = ApplicationFolder.Read(Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits"));
 
         Assert.Empty(problems);
-        Assert.Equal(["vi", "en"], application!.Languages);
+        Assert.Equal("trade-permits", application!.Name);
+        Assert.Equal(["vi", "en"], application.Languages);
         var company = Assert.Single(application.Entities);
         Assert.Equal("company", company.Key);
         Assert.Equal("Doanh nghiệp", company.Value.Label["vi"]);
@@ -130,7 +134,7 @@ public sealed class ApplicationFolderTests : IDisposable
     {
         var (_, problems) = Read(new(_files)
         {
-            ["application.json"] = """{ "languages": ["vi", "en"], "colour": "red" }""",
+            ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"], "colour": "red" }""",
             [Company] = """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""",
         });
 
