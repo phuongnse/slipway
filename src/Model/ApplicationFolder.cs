@@ -9,7 +9,8 @@ public static partial class ApplicationFolder
 {
     private const string Settings = "application.json";
 
-    private static readonly JsonDocumentOptions _json = new() { AllowDuplicateProperties = false };
+    // Strict, or a letter that is broken would be replaced without a word.
+    private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
 
     /// <returns>The application, or everything that is wrong with it.</returns>
     public static (Application? Application, IReadOnlyList<Problem> Problems) Read(string folder)
@@ -21,6 +22,8 @@ public static partial class ApplicationFolder
 
         var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
+            // A name that begins with a dot is what the computer or git keeps, such as .DS_Store or .git.
+            .Where(file => !file.Split('/').Any(part => part.StartsWith('.')))
             .Order(StringComparer.Ordinal).ToList();
         var reading = new Reading(folder, files);
         var application = reading.Application();
@@ -31,7 +34,7 @@ public static partial class ApplicationFolder
 
     private sealed partial class Reading(string folder, IReadOnlyList<string> files)
     {
-        // Empty as long as application.json does not say them well. Labels are not compared with them then.
+        // Empty as long as the languages themselves are not said well. Labels are not compared with them then.
         private IReadOnlyList<string> _languages = [];
         private HashSet<string> _entities = [];
 
@@ -45,7 +48,9 @@ public static partial class ApplicationFolder
             }
 
             var languages = Files("", file => file.Object(settings => settings.Required("languages", languages => languages.Set(Language), [])));
-            _languages = Problems.Count == 0 ? languages["application"] : [];
+            // So far every problem is one of application.json. Only one at or under its languages puts them in doubt.
+            var doubtful = Problems.Any(problem => $"{problem.Place}/".StartsWith("/languages/", StringComparison.Ordinal));
+            _languages = doubtful ? [] : languages.GetValueOrDefault("application") ?? [];
             // From the names of the files, so that a mistake inside one gives no second problem where it is named.
             _entities = [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == "entities/").Select(match => match.Groups["name"].Value)];
             var application = new Application(_languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role));
@@ -75,19 +80,15 @@ public static partial class ApplicationFolder
 
                 try
                 {
-                    // Strict, or a letter that is broken would be replaced without a word.
-                    var text = File.ReadAllText(Path.Combine(folder, file), new UTF8Encoding(false, throwOnInvalidBytes: true));
-                    using var document = JsonDocument.Parse(text, _json);
+                    // Not File.ReadAllText: after a byte order mark it decodes in its own way, which is not strict.
+                    ReadOnlySpan<byte> bytes = File.ReadAllBytes(Path.Combine(folder, file));
+                    var text = _utf8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
+                    using var document = JsonDocument.Parse(text);
                     found.Add(match.Groups["name"].Value, read(new JsonPlace(document.RootElement, file, "", Problems)));
                 }
                 catch (JsonException problem)
                 {
-                    Problems.Add(new Problem(ProblemCode.Json, file, "", problem.LineNumber is { } line ? $"Line {line + 1} is not JSON." : problem.Message));
-                }
-                catch (InvalidOperationException problem)
-                {
-                    // JSON can name half a character, such as \ud800, which no text can hold.
-                    Problems.Add(new Problem(ProblemCode.Json, file, "", problem.Message));
+                    Problems.Add(new Problem(ProblemCode.Json, file, "", $"Line {problem.LineNumber + 1} is not JSON."));
                 }
                 catch (DecoderFallbackException)
                 {

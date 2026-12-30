@@ -1,3 +1,4 @@
+using System.Text;
 using Slipway.Model;
 
 namespace Slipway.Tests.Model;
@@ -28,13 +29,15 @@ public sealed class ApplicationFolderTests : IDisposable
         { "application.json", "{ }", ProblemCode.Missing, "" },
         { "application.json", """{ "languages": ["vi", "en"], "language": "vi" }""", ProblemCode.Unknown, "/language" },
         { "application.json", """{ "languages": ["vi", "en"], }""", ProblemCode.Json, "" },
-        { "application.json", """{ "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Json, "" },
+        { "application.json", """{ "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Twice, "/languages" },
         { "application.json", "[]", ProblemCode.Value, "" },
         { Company, $$"""{ {{Label}}, "fields": [] }""", ProblemCode.Value, "/fields" },
         { Company, """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""", ProblemCode.Missing, "/label" },
         { Company, Entity("""{ "name": "code", "label": { "vi": "Mã", "en": "Code", "de": "Nummer" }, "type": "text" }"""), ProblemCode.Unknown, "/fields/0/label/de" },
         { Company, Entity("""{ "name": "code", "label": { "vi": " ", "en": "Code" }, "type": "text" }"""), ProblemCode.Value, "/fields/0/label/vi" },
-        { Company, Entity("""{ "name": "code", "label": { "vi": "\ud800", "en": "Code" }, "type": "text" }"""), ProblemCode.Json, "" },
+        { Company, Entity("""{ "name": "code", "label": { "vi": "\ud800", "en": "Code" }, "type": "text" }"""), ProblemCode.Json, "/fields/0/label/vi" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "\ud800" }"""), ProblemCode.Json, "/fields/0/type" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "\ud800": 1 }"""), ProblemCode.Json, "/fields/0" },
         { Company, Entity($$"""{ {{Label}}, "type": "text" }"""), ProblemCode.Missing, "/fields/0" },
         { Company, Entity($$"""{ "name": "Tax code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text" }, { "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Twice, "/fields/1/name" },
@@ -48,8 +51,10 @@ public sealed class ApplicationFolderTests : IDisposable
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "person" }] }""", ProblemCode.Unknown, "/content/0/of" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "actions": ["read"] }] }""", ProblemCode.Value, "/content/0/actions/0" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "actions": ["create", "create"] }] }""", ProblemCode.Twice, "/content/0/actions/1" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "actions": ["read", "create"] }] }""", ProblemCode.Value, "/content/0/actions/0" },
         { Officer, """{ "records": [{ "entity": "person", "may": ["read"] }] }""", ProblemCode.Unknown, "/records/0/entity" },
         { Officer, """{ "records": [{ "entity": "company", "may": ["delete"] }] }""", ProblemCode.Value, "/records/0/may/0" },
+        { Officer, """{ "records": [{ "entity": "company", "may": ["delete", "read"] }] }""", ProblemCode.Value, "/records/0/may/0" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },
         { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
@@ -116,10 +121,63 @@ public sealed class ApplicationFolderTests : IDisposable
     }
 
     [Fact]
-    public void A_file_that_is_not_utf_8_is_refused()
+    public void A_mistake_in_the_settings_does_not_hide_one_in_a_label()
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            ["application.json"] = """{ "languages": ["vi", "en"], "colour": "red" }""",
+            [Company] = """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""",
+        });
+
+        Assert.Equal(
+            [("application.json", "/colour"), (Company, "/label")],
+            problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void A_broken_text_or_a_name_that_is_twice_hides_no_other_mistake()
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = Entity($$"""{ "name": "\ud800", {{Label}}, "type": "text", "type": "text", "unique": 1 }"""),
+        });
+
+        Assert.Equal(
+            [(ProblemCode.Twice, "/fields/0/type"), (ProblemCode.Json, "/fields/0/name"), (ProblemCode.Value, "/fields/0/unique")],
+            problems.Select(problem => (problem.Code, problem.Place)));
+    }
+
+    [Fact]
+    public void What_begins_with_a_dot_is_no_part_of_an_application()
+    {
+        var (_, problems) = Read(new(_files) { [".DS_Store"] = "Anything", [".git/HEAD"] = "Anything", ["entities/.company.json.swp"] = "Anything" });
+
+        Assert.Empty(problems);
+    }
+
+    [Fact]
+    public void A_file_may_begin_with_the_mark_of_utf_8()
     {
         Write(_files);
-        File.WriteAllBytes(Path.Combine(_folder, Company), [.. "{ \"label\": \""u8, 0xff, .. "\" }"u8]);
+        File.WriteAllText(Path.Combine(_folder, Company), _files[Company], Encoding.UTF8);
+
+        Assert.Empty(ApplicationFolder.Read(_folder).Problems);
+    }
+
+    /// <summary>A broken letter, the same after the mark of UTF-8, and a file in UTF-16.</summary>
+    public static TheoryData<byte[]> NotUtf8 => new()
+    {
+        { [.. "{ \"label\": \""u8, 0xff, .. "\" }"u8] },
+        { [.. Encoding.UTF8.Preamble, .. "{ \"label\": \""u8, 0xff, .. "\" }"u8] },
+        { [.. Encoding.Unicode.Preamble, .. Encoding.Unicode.GetBytes("{ }")] },
+    };
+
+    [Theory]
+    [MemberData(nameof(NotUtf8))]
+    public void A_file_that_is_not_utf_8_is_refused(byte[] content)
+    {
+        Write(_files);
+        File.WriteAllBytes(Path.Combine(_folder, Company), content);
 
         Assert.Equal((ProblemCode.Json, Company), ApplicationFolder.Read(_folder).Problems.Select(problem => (problem.Code, problem.File)).Single());
     }

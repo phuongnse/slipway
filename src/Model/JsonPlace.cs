@@ -22,7 +22,16 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
         {
             foreach (var property in value.EnumerateObject())
             {
-                properties[property.Name] = new JsonPlace(property.Value, file, $"{place}/{Escaped(property.Name)}", problems);
+                if (Decoded(() => property.Name) is not { } name)
+                {
+                    continue;
+                }
+
+                var found = new JsonPlace(property.Value, file, $"{place}/{Escaped(name)}", problems);
+                if (!properties.TryAdd(name, found))
+                {
+                    found.Say(ProblemCode.Twice, $"\"{name}\" is here twice.");
+                }
             }
         }
 
@@ -50,8 +59,10 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
         var seen = new HashSet<T>();
         return List(item =>
         {
+            var before = problems.Count;
             var one = read(item);
-            if (!seen.Add(one))
+            // What is wrong was read as something else, which nobody wrote and which repeats nothing.
+            if (problems.Count == before && !seen.Add(one))
             {
                 item.Say(ProblemCode.Twice, "This is in the list already.");
             }
@@ -62,13 +73,14 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
 
     public string Text()
     {
-        if (value.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(value.GetString()))
+        var text = Written();
+        if (text is not null && string.IsNullOrWhiteSpace(text))
         {
-            return value.GetString()!;
+            Say(ProblemCode.Value, "A text that is not empty belongs here, in \" \".");
+            return "";
         }
 
-        Say(ProblemCode.Value, "A text that is not empty belongs here, in \" \".");
-        return "";
+        return text ?? "";
     }
 
     public bool YesOrNo()
@@ -94,12 +106,18 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
 
     public T OneOf<T>(params ReadOnlySpan<(string Name, T Value)> choices)
     {
+        var text = Written();
         foreach (var choice in choices)
         {
-            if (value.ValueKind == JsonValueKind.String && value.ValueEquals(choice.Name))
+            if (text == choice.Name)
             {
                 return choice.Value;
             }
+        }
+
+        if (text is null)
+        {
+            return choices[0].Value;
         }
 
         var names = new List<string>();
@@ -110,6 +128,23 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
 
         Say(ProblemCode.Value, $"{string.Join(" or ", names)} belongs here.");
         return choices[0].Value;
+    }
+
+    /// <returns>The text that is written here, "" when it is none, or null when it cannot be read.</returns>
+    private string? Written() => value.ValueKind == JsonValueKind.String ? Decoded(() => value.GetString()!) : "";
+
+    /// <summary>JSON can name half a character, such as \ud800, which no text can hold. That is said here.</summary>
+    private string? Decoded(Func<string> read)
+    {
+        try
+        {
+            return read();
+        }
+        catch (InvalidOperationException)
+        {
+            Say(ProblemCode.Json, "There is half a character here, such as \\ud800, which no text can hold.");
+            return null;
+        }
     }
 
     private static string Escaped(string name) => name.Replace("~", "~0", StringComparison.Ordinal).Replace("/", "~1", StringComparison.Ordinal);
