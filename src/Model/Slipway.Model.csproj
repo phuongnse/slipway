@@ -1,0 +1,2 @@
+<!-- It knows no database, no web and no sign-in, so that whoever asks about an application gets the same answer. -->
+<Project Sdk="Microsoft.NET.Sdk" />

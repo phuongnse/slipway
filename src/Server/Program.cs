@@ -1,2 +1,13 @@
-await using var app = Slipway.Server.SlipwayServer.Build(args);
-await app.RunAsync();
+using Slipway.Server;
+
+try
+{
+    await using var app = SlipwayServer.Build(args);
+    await app.RunAsync();
+    return 0;
+}
+catch (RefusedApplicationException refused)
+{
+    await Console.Error.WriteLineAsync(refused.Message);
+    return 1;
+}

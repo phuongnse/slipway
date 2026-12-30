@@ -1,0 +1,152 @@
+using Slipway.Model;
+
+namespace Slipway.Tests.Model;
+
+public sealed class ApplicationFolderTests : IDisposable
+{
+    private const string Company = "entities/company.json";
+    private const string Companies = "pages/companies.json";
+    private const string Officer = "roles/officer.json";
+    private const string Label = """ "label": { "vi": "Tên", "en": "Name" } """;
+
+    private static readonly Dictionary<string, string> _files = new()
+    {
+        ["application.json"] = """{ "languages": ["vi", "en"] }""",
+        [Company] = Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""),
+        [Companies] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""",
+        [Officer] = """{ "records": [{ "entity": "company", "may": ["read"] }] }""",
+    };
+
+    private readonly string _folder = Directory.CreateTempSubdirectory("slipway-").FullName;
+
+    /// <summary>A file, what it says instead, and the one problem that comes of it with its place.</summary>
+    public static TheoryData<string, string, ProblemCode, string> Mistakes => new()
+    {
+        { "application.json", """{ "languages": [] }""", ProblemCode.Value, "/languages" },
+        { "application.json", """{ "languages": ["vi", "en", "vi"] }""", ProblemCode.Twice, "/languages/2" },
+        { "application.json", """{ "languages": ["vi", "english"] }""", ProblemCode.Value, "/languages/1" },
+        { "application.json", "{ }", ProblemCode.Missing, "" },
+        { "application.json", """{ "languages": ["vi", "en"], "language": "vi" }""", ProblemCode.Unknown, "/language" },
+        { "application.json", """{ "languages": ["vi", "en"], }""", ProblemCode.Json, "" },
+        { "application.json", """{ "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Json, "" },
+        { "application.json", "[]", ProblemCode.Value, "" },
+        { Company, $$"""{ {{Label}}, "fields": [] }""", ProblemCode.Value, "/fields" },
+        { Company, """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""", ProblemCode.Missing, "/label" },
+        { Company, Entity("""{ "name": "code", "label": { "vi": "Mã", "en": "Code", "de": "Nummer" }, "type": "text" }"""), ProblemCode.Unknown, "/fields/0/label/de" },
+        { Company, Entity("""{ "name": "code", "label": { "vi": " ", "en": "Code" }, "type": "text" }"""), ProblemCode.Value, "/fields/0/label/vi" },
+        { Company, Entity("""{ "name": "code", "label": { "vi": "\ud800", "en": "Code" }, "type": "text" }"""), ProblemCode.Json, "" },
+        { Company, Entity($$"""{ {{Label}}, "type": "text" }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "Tax code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "/fields/0/name" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text" }, { "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Twice, "/fields/1/name" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "txt" }"""), ProblemCode.Value, "/fields/0/type" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "required": "yes" }"""), ProblemCode.Value, "/fields/0/required" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": 1 }"""), ProblemCode.Value, "/fields/0/unique" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "maxLength": 0 }"""), ProblemCode.Value, "/fields/0/maxLength" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "a/b~c": 1 }"""), ProblemCode.Unknown, "/fields/0/a~1b~0c" },
+        { Companies, $$"""{ {{Label}}, "content": [] }""", ProblemCode.Value, "/content" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "chart", "of": "company" }] }""", ProblemCode.Value, "/content/0/show" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "person" }] }""", ProblemCode.Unknown, "/content/0/of" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "actions": ["read"] }] }""", ProblemCode.Value, "/content/0/actions/0" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "actions": ["create", "create"] }] }""", ProblemCode.Twice, "/content/0/actions/1" },
+        { Officer, """{ "records": [{ "entity": "person", "may": ["read"] }] }""", ProblemCode.Unknown, "/records/0/entity" },
+        { Officer, """{ "records": [{ "entity": "company", "may": ["delete"] }] }""", ProblemCode.Value, "/records/0/may/0" },
+        { "notes.txt", "Anything", ProblemCode.Unknown, "" },
+        { "application/more.json", "{ }", ProblemCode.Unknown, "" },
+        { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
+        { "entities/groups/company.json", "{ }", ProblemCode.Unknown, "" },
+    };
+
+    public void Dispose() => Directory.Delete(_folder, recursive: true);
+
+    [Fact]
+    public void An_application_is_what_its_files_say()
+    {
+        var (application, problems) = ApplicationFolder.Read(Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits"));
+
+        Assert.Empty(problems);
+        Assert.Equal(["vi", "en"], application!.Languages);
+        var company = Assert.Single(application.Entities);
+        Assert.Equal("company", company.Key);
+        Assert.Equal("Doanh nghiệp", company.Value.Label["vi"]);
+        Assert.Equal(
+            [("code", true, true, 20), ("name", true, false, 200)],
+            company.Value.Fields.Select(field => (field.Name, field.Required, field.Unique, field.MaxLength)));
+        var table = Assert.Single(application.Pages["companies"].Content);
+        Assert.Equal("company", table.Of);
+        Assert.Equal([RecordAction.Create, RecordAction.Update], table.Actions);
+        Assert.Equal([RecordAction.Read], Assert.Single(application.Roles["officer"].Records).May);
+        Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["programme-keeper"].Records).May);
+    }
+
+    [Fact]
+    public void What_need_not_be_said_is_left_out()
+    {
+        var (application, problems) = Read(_files);
+
+        Assert.Empty(problems);
+        var field = Assert.Single(application!.Entities["company"].Fields);
+        Assert.Equal((false, false, null), (field.Required, field.Unique, field.MaxLength));
+        Assert.Empty(Assert.Single(application.Pages["companies"].Content).Actions);
+    }
+
+    [Theory]
+    [MemberData(nameof(Mistakes))]
+    public void A_mistake_gives_one_problem_at_its_place(string file, string content, ProblemCode code, string place)
+    {
+        var (application, problems) = Read(new(_files) { [file] = content });
+
+        Assert.Null(application);
+        var problem = Assert.Single(problems);
+        Assert.Equal((code, file, place), (problem.Code, problem.File, problem.Place));
+    }
+
+    [Fact]
+    public void All_problems_are_told_at_once_in_the_order_of_the_files()
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Officer] = """{ "records": [{ "entity": "company", "may": [] }], "name": "Officer" }""",
+            [Company] = Entity($$"""{ "name": "", {{Label}}, "type": 1 }"""),
+            [Companies] = "{",
+        });
+
+        Assert.Equal(
+            [(Company, "/fields/0/name"), (Company, "/fields/0/type"), (Companies, ""), (Officer, "/records/0/may"), (Officer, "/name")],
+            problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void A_file_that_is_not_utf_8_is_refused()
+    {
+        Write(_files);
+        File.WriteAllBytes(Path.Combine(_folder, Company), [.. "{ \"label\": \""u8, 0xff, .. "\" }"u8]);
+
+        Assert.Equal((ProblemCode.Json, Company), ApplicationFolder.Read(_folder).Problems.Select(problem => (problem.Code, problem.File)).Single());
+    }
+
+    [Fact]
+    public void Without_application_json_only_that_is_wrong() =>
+        Assert.Equal((ProblemCode.Missing, "application.json"), Read(_files.Where(file => file.Key != "application.json").ToDictionary()).Problems.Select(problem => (problem.Code, problem.File)).Single());
+
+    [Fact]
+    public void A_folder_that_does_not_exist_is_a_problem() =>
+        Assert.Equal(ProblemCode.Missing, Assert.Single(ApplicationFolder.Read(Path.Combine(_folder, "nowhere")).Problems).Code);
+
+    private static string Entity(string fields) => $$"""{ {{Label}}, "fields": [{{fields}}] }""";
+
+    private (Application? Application, IReadOnlyList<Problem> Problems) Read(Dictionary<string, string> files)
+    {
+        Write(files);
+        return ApplicationFolder.Read(_folder);
+    }
+
+    private void Write(Dictionary<string, string> files)
+    {
+        foreach (var (file, content) in files)
+        {
+            var path = Path.Combine(_folder, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
+        }
+    }
+}

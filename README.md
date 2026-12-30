@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it starts and shows a page with its name. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it reads an application, checks it, and shows a page with its own name. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -15,10 +15,12 @@ You need two things:
 
 ```sh
 scripts/build.sh
-dotnet run --project src/Server
+dotnet run --project src/Server -- --application samples/trade-permits
 ```
 
 Then open the address that it prints.
+
+`samples/trade-permits` is an application: a folder of files that describe it. Make a mistake in one of them and start again. Slipway then tells you everything that is wrong, and where.
 
 ## Change something
 

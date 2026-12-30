@@ -1,0 +1,184 @@
+using System.Text;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Slipway.Model;
+
+/// <summary>Reads the folder of an application. This is the one place that says what its files look like.</summary>
+public static partial class ApplicationFolder
+{
+    private const string Settings = "application.json";
+
+    private static readonly JsonDocumentOptions _json = new() { AllowDuplicateProperties = false };
+
+    /// <returns>The application, or everything that is wrong with it.</returns>
+    public static (Application? Application, IReadOnlyList<Problem> Problems) Read(string folder)
+    {
+        if (!Directory.Exists(folder))
+        {
+            return (null, [new Problem(ProblemCode.Missing, "", "", $"There is no folder {Path.GetFullPath(folder)}.")]);
+        }
+
+        var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
+            .Select(file => Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
+            .Order(StringComparer.Ordinal).ToList();
+        var reading = new Reading(folder, files);
+        var application = reading.Application();
+        return reading.Problems.Count == 0
+            ? (application, [])
+            : (null, [.. reading.Problems.OrderBy(problem => problem.File, StringComparer.Ordinal)]);
+    }
+
+    private sealed partial class Reading(string folder, IReadOnlyList<string> files)
+    {
+        // Empty as long as application.json does not say them well. Labels are not compared with them then.
+        private IReadOnlyList<string> _languages = [];
+        private HashSet<string> _entities = [];
+
+        public List<Problem> Problems { get; } = [];
+
+        public Application Application()
+        {
+            if (!files.Contains(Settings))
+            {
+                Problems.Add(new Problem(ProblemCode.Missing, Settings, "", "This file is missing. It names the languages of the application."));
+            }
+
+            var languages = Files("", file => file.Object(settings => settings.Required("languages", languages => languages.Set(Language), [])));
+            _languages = Problems.Count == 0 ? languages["application"] : [];
+            // From the names of the files, so that a mistake inside one gives no second problem where it is named.
+            _entities = [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == "entities/").Select(match => match.Groups["name"].Value)];
+            var application = new Application(_languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role));
+            foreach (var file in files.Where(file => !IsKnown(file)))
+            {
+                Problems.Add(new Problem(ProblemCode.Unknown, file, "",
+                    "An application has no such file. Beside application.json it has .json files in entities, pages and roles, with names such as import-permit.json."));
+            }
+
+            return application;
+        }
+
+        private static bool IsKnown(string file) =>
+            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/";
+
+        /// <summary>Reads each file of a folder that is JSON.</summary>
+        private Dictionary<string, T> Files<T>(string within, Func<JsonPlace, T> read)
+        {
+            var found = new Dictionary<string, T>();
+            foreach (var file in files.Where(IsKnown))
+            {
+                var match = FileName().Match(file);
+                if (match.Groups["folder"].Value != within)
+                {
+                    continue;
+                }
+
+                try
+                {
+                    // Strict, or a letter that is broken would be replaced without a word.
+                    var text = File.ReadAllText(Path.Combine(folder, file), new UTF8Encoding(false, throwOnInvalidBytes: true));
+                    using var document = JsonDocument.Parse(text, _json);
+                    found.Add(match.Groups["name"].Value, read(new JsonPlace(document.RootElement, file, "", Problems)));
+                }
+                catch (JsonException problem)
+                {
+                    Problems.Add(new Problem(ProblemCode.Json, file, "", problem.LineNumber is { } line ? $"Line {line + 1} is not JSON." : problem.Message));
+                }
+                catch (InvalidOperationException problem)
+                {
+                    // JSON can name half a character, such as \ud800, which no text can hold.
+                    Problems.Add(new Problem(ProblemCode.Json, file, "", problem.Message));
+                }
+                catch (DecoderFallbackException)
+                {
+                    Problems.Add(new Problem(ProblemCode.Json, file, "", "This file is not written in UTF-8."));
+                }
+            }
+
+            return found;
+        }
+
+        private Entity Entity(JsonPlace file) => file.Object(entity =>
+        {
+            var names = new HashSet<string>();
+            return new Entity(
+                entity.Required("label", Label, _noLabel),
+                entity.Required("fields", fields => fields.List(field => Field(field, names)), []));
+        });
+
+        private Field Field(JsonPlace place, HashSet<string> names) => place.Object(field => new Field(
+            field.Required("name", name => Named(name, names), ""),
+            field.Required("label", Label, _noLabel),
+            field.Required("type", type => type.OneOf(("text", FieldType.Text)), default),
+            field.Optional("required", required => required.YesOrNo(), false),
+            field.Optional("unique", unique => unique.YesOrNo(), false),
+            field.Optional("maxLength", length => length.Count(), (int?)null)));
+
+        private static string Named(JsonPlace place, HashSet<string> names)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && !FieldName().IsMatch(name))
+            {
+                place.Say(ProblemCode.Value, "The name of a field begins with a small letter and has only letters and digits, such as validFrom.");
+            }
+            else if (name.Length > 0 && !names.Add(name))
+            {
+                place.Say(ProblemCode.Twice, $"Another field is called \"{name}\" already.");
+            }
+
+            return name;
+        }
+
+        private Page Page(JsonPlace file) => file.Object(page => new Page(
+            page.Required("label", Label, _noLabel),
+            page.Required("content", content => content.List(Table), [])));
+
+        private Table Table(JsonPlace part) => part.Object(table =>
+        {
+            table.Required("show", show => show.OneOf(("table", true)), true);
+            return new Table(
+                table.Required("of", EntityOf, ""),
+                table.Optional("actions", actions => actions.Set(action => action.OneOf(("create", RecordAction.Create), ("update", RecordAction.Update))), []));
+        });
+
+        private Role Role(JsonPlace file) => file.Object(role => new Role(role.Required("records", records => records.List(record => record.Object(grant => new Grant(
+            grant.Required("entity", EntityOf, ""),
+            grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), [])))), [])));
+
+        private string EntityOf(JsonPlace place)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && !_entities.Contains(name))
+            {
+                place.Say(ProblemCode.Unknown, $"There is no entity \"{name}\". It would be the file entities/{name}.json.");
+            }
+
+            return name;
+        }
+
+        private static string Language(JsonPlace place)
+        {
+            var language = place.Text();
+            if (language.Length > 0 && !LanguageCode().IsMatch(language))
+            {
+                place.Say(ProblemCode.Value, "A language is written with its two letters, such as vi or en.");
+            }
+
+            return language;
+        }
+
+        private IReadOnlyDictionary<string, string> Label(JsonPlace place) => _languages.Count == 0 ? _noLabel : place.Object(label =>
+            _languages.ToDictionary(language => language, language => label.Required(language, text => text.Text(), "")));
+    }
+
+    private static readonly IReadOnlyDictionary<string, string> _noLabel = new Dictionary<string, string>();
+
+    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>[a-z][a-z0-9]*(-[a-z0-9]+)*)\.json\z", RegexOptions.ExplicitCapture)]
+    private static partial Regex FileName();
+
+    [GeneratedRegex(@"^[a-z][a-zA-Z0-9]*\z")]
+    private static partial Regex FieldName();
+
+    [GeneratedRegex(@"^[a-z]{2}\z")]
+    private static partial Regex LanguageCode();
+}

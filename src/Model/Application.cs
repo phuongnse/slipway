@@ -1,0 +1,39 @@
+using System.Diagnostics.CodeAnalysis;
+
+namespace Slipway.Model;
+
+/// <summary>What the files of an application say. Each file is found under its name.</summary>
+public sealed record Application(
+    IReadOnlyList<string> Languages,
+    IReadOnlyDictionary<string, Entity> Entities,
+    IReadOnlyDictionary<string, Page> Pages,
+    IReadOnlyDictionary<string, Role> Roles);
+
+/// <summary>A kind of record. A label has one text for each language of the application.</summary>
+public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields);
+
+public sealed record Field(string Name, IReadOnlyDictionary<string, string> Label, FieldType Type, bool Required, bool Unique, int? MaxLength);
+
+[SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "These are the names in the files.")]
+public enum FieldType
+{
+    Text,
+}
+
+/// <summary>What is on a page, the most important first. It never says where something stands.</summary>
+public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Table> Content);
+
+/// <summary>The records of an entity, and what can be done with them there.</summary>
+public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions);
+
+/// <summary>What the people with a role may do. What nothing grants is refused.</summary>
+public sealed record Role(IReadOnlyList<Grant> Records);
+
+public sealed record Grant(string Entity, IReadOnlyList<RecordAction> May);
+
+public enum RecordAction
+{
+    Read,
+    Create,
+    Update,
+}
