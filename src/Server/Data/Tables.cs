@@ -97,7 +97,8 @@ internal sealed class Tables(Application application, NpgsqlConnection connectio
                 await using var command = new NpgsqlCommand($"SELECT count(*) FROM {Sql.Table(name)} WHERE {broken}", connection);
                 if (await command.ExecuteScalarAsync(cancel) is long and > 0 and var count)
                 {
-                    _problems.Add(new Problem(ProblemCode.Database, FileOf(name), $"/fields/{index}", $"The database has records that break the rules of \"{field.Name}\", {says}: {count}."));
+                    _problems.Add(new Problem(ProblemCode.Database, FileOf(name), $"/fields/{index}",
+                        $"The database has records that break the rules of \"{field.Name}\", {says}: {count}. Take the rule back, correct those records, then set it again."));
                 }
             }
         }
