@@ -1,0 +1,6 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+  <!-- The page, once scripts/build.sh has built it. -->
+  <ItemGroup>
+    <Content Include="../../web/dist/**" LinkBase="web" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+</Project>
