@@ -1,8 +1,30 @@
 {
   "version": 1,
   "keel": "0.1.0-alpha.1",
-  "setup": [],
-  "checks": [],
+  "tools": [
+    {
+      "name": "dotnet",
+      "install": "Get the .NET SDK that global.json names from https://dotnet.microsoft.com/download"
+    },
+    {
+      "name": "node",
+      "install": "Get it from https://nodejs.org"
+    }
+  ],
+  "checks": [
+    {
+      "name": "build",
+      "run": "scripts/build.sh"
+    },
+    {
+      "name": "lint",
+      "run": "scripts/lint.sh"
+    },
+    {
+      "name": "test",
+      "run": "scripts/test.sh"
+    }
+  ],
   "profiles": {
     "standard": {
       "when": "Only work that changes documents, tests or the wording of what people read, or that repeats a pattern this repository already has.",
@@ -28,6 +50,22 @@
   "accept": {
     "gate": "github"
   },
+  "protected_paths": [
+    "scripts/**",
+    "tests/Rules/**",
+    "Slipway.slnx",
+    "global.json",
+    "**/*.csproj",
+    "**/Directory.*",
+    "**/.editorconfig",
+    "**/.oxlintrc.json",
+    "web/package.json",
+    "web/package-lock.json",
+    "web/.npmrc",
+    "web/.prettierrc.json",
+    "web/.prettierignore",
+    "web/tsconfig.json"
+  ],
   "hosts": {
     "github": {
       "app": "keel-engine",

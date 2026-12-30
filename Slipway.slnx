@@ -1,0 +1,4 @@
+<Solution>
+  <Project Path="src/Server/Slipway.Server.csproj" />
+  <Project Path="tests/Slipway.Tests.csproj" />
+</Solution>
