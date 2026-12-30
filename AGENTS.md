@@ -2,6 +2,8 @@
 
 [README.md](README.md) says what Slipway is. So far a server reads the folder of an application, makes the tables for its records, refuses to run when something is wrong, and shows one page that knows nothing of it yet. The code that lists, adds and changes records as the roles allow is there, and nothing reaches it from outside.
 
+**Slipway is a platform for real use:** many applications, many people and many records, over years. What is costly to change later has to hold for that from the start.
+
 This guide says only what exists. Ideas for later are issues.
 
 ## Verify
