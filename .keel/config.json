@@ -1,0 +1,49 @@
+{
+  "version": 1,
+  "keel": "0.1.0-alpha.1",
+  "setup": [],
+  "checks": [],
+  "profiles": {
+    "standard": {
+      "when": "Only work that changes documents, tests or the wording of what people read, or that repeats a pattern this repository already has.",
+      "stages": {
+        "implement": {
+          "model": "claude-haiku-5-5"
+        },
+        "fix": {
+          "model": "claude-sonnet-5-6"
+        }
+      }
+    },
+    "hard": {
+      "when": "Everything that is not standard. When unsure, choose hard.",
+      "stages": {
+        "implement": {
+          "model": "claude-sonnet-5-6"
+        }
+      }
+    }
+  },
+  "default_profile": "hard",
+  "accept": {
+    "gate": "github"
+  },
+  "hosts": {
+    "github": {
+      "app": "keel-engine",
+      "notify": [
+        "phuongnse"
+      ],
+      "labels": {
+        "on-hold": {
+          "hold": true
+        }
+      },
+      "priority": [
+        "urgent",
+        "keel:ci",
+        "keel:flaky"
+      ]
+    }
+  }
+}
