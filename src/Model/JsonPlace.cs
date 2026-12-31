@@ -104,6 +104,20 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
         return 1;
     }
 
+    /// <returns>A whole number, or null when it is none.</returns>
+    public long? Whole()
+    {
+        // Beyond this, JavaScript no longer holds every whole number, and a browser would show another one.
+        const long Most = 9007199254740991;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number is >= -Most and <= Most)
+        {
+            return number;
+        }
+
+        Say(ProblemCode.Value, $"A whole number from {-Most} to {Most} belongs here.");
+        return null;
+    }
+
     public T OneOf<T>(params ReadOnlySpan<(string Name, T Value)> choices)
     {
         var text = Written();

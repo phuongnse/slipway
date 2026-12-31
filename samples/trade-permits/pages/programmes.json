@@ -1,0 +1,4 @@
+{
+  "label": { "vi": "Chương trình", "en": "Programmes" },
+  "content": [{ "show": "table", "of": "programme", "actions": ["create", "update"] }]
+}

@@ -40,6 +40,15 @@ public enum FieldProblemCode
 
     TooLong,
 
+    /// <summary>It is no whole number, written in digits.</summary>
+    NotInteger,
+
+    /// <summary>It is a whole number that is too small or too large.</summary>
+    OutOfRange,
+
+    /// <summary>It is none of the choices.</summary>
+    NotAChoice,
+
     /// <summary>Another record has the same.</summary>
     Taken,
 }

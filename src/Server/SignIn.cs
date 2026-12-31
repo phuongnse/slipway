@@ -76,7 +76,11 @@ internal static partial class SignIn
         await GoAsync(context, () => context.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" }));
     }
 
-    public static IReadOnlyList<string> RolesOf(ClaimsPrincipal person) => [.. person.FindAll(ClaimTypes.Role).Select(role => role.Value)];
+    /// <summary>Who sent a request, with the roles that they have now.</summary>
+    public static Person PersonOf(ClaimsPrincipal principal) => new(
+        Guid.Parse(principal.FindFirstValue(ClaimTypes.NameIdentifier)!),
+        principal.FindFirstValue(ClaimTypes.Name)!,
+        [.. principal.FindAll(ClaimTypes.Role).Select(role => role.Value)]);
 
     private static async Task MeetAsync(TokenValidatedContext context)
     {
@@ -101,8 +105,12 @@ internal static partial class SignIn
             return;
         }
 
-        // Only this request sees the roles. They never get into the cookie.
-        context.ReplacePrincipal(Principal([session, .. person.Roles.Select(role => new Claim(ClaimTypes.Role, role))]));
+        // Only this request sees who it is and the roles. They never get into the cookie.
+        context.ReplacePrincipal(Principal([
+            session,
+            new Claim(ClaimTypes.NameIdentifier, person.Id.ToString()),
+            new Claim(ClaimTypes.Name, person.Name),
+            .. person.Roles.Select(role => new Claim(ClaimTypes.Role, role))]));
     }
 
     private static People PeopleOf(HttpContext context) => context.RequestServices.GetRequiredService<People>();

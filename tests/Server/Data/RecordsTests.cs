@@ -5,8 +5,8 @@ namespace Slipway.Tests.Server.Data;
 
 public sealed class RecordsTests : IAsyncLifetime
 {
-    private static readonly string[] _reader = ["reader"];
-    private static readonly string[] _writer = ["writer"];
+    private static readonly Person _reader = Companies.Person("reader");
+    private static readonly Person _writer = Companies.Person("writer");
 
     private string _database = "";
     private Database _opened = null!;
@@ -18,7 +18,8 @@ public sealed class RecordsTests : IAsyncLifetime
     {
         _database = await Postgres.NewDatabaseAsync();
         _opened = await Database.OpenAsync(_database, Cancel);
-        _records = await _opened.FitAsync(Companies.With(Companies.Code, Companies.Name, Companies.TaxCode), Cancel);
+        await Companies.MeetAsync(_database);
+        _records = await _opened.FitAsync(Companies.With(Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction, Companies.Days), Cancel);
     }
 
     public ValueTask DisposeAsync() => _opened.DisposeAsync();
@@ -34,7 +35,7 @@ public sealed class RecordsTests : IAsyncLifetime
         var record = Assert.Single(page.Records);
         Assert.Equal(changed, record.Version);
         Assert.Equal(new RecordVersion(made.Id, 2), changed);
-        Assert.Equal(Companies.Entered(("code", "A1"), ("name", "Second"), ("taxCode", null)), record.Values);
+        Assert.Equal(Companies.Entered(("code", "A1"), ("name", "Second"), ("taxCode", null), ("direction", null), ("days", null)), record.Values);
     }
 
     [Fact]
@@ -43,15 +44,15 @@ public sealed class RecordsTests : IAsyncLifetime
         var made = await CreateAsync("A1", "First");
 
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_writer, "company", cancel: Cancel));
-        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync([], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(Companies.Person(), "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.FindAsync(_writer, "company", Guid.NewGuid(), Cancel));
-        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(["stranger"], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(Companies.Person("stranger"), "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_reader, "product", cancel: Cancel));
 
         // The right comes first: nobody learns from a refusal that the code is taken or the record is there.
         await RefusedAsync(Refusal.NotAllowed, () => _records.CreateAsync(_reader, "company", Companies.Entered(("code", "A1")), Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.UpdateAsync(_reader, "company", made, Companies.Entered(("name", "")), Cancel));
-        Assert.Equal(1, (await _records.ListAsync(["stranger", "reader"], "company", cancel: Cancel)).Total);
+        Assert.Equal(1, (await _records.ListAsync(Companies.Person("stranger", "reader"), "company", cancel: Cancel)).Total);
     }
 
     [Fact]
@@ -82,7 +83,45 @@ public sealed class RecordsTests : IAsyncLifetime
         Assert.Equal(1, (await _records.ListAsync(_reader, "company", cancel: Cancel)).Total);
     }
 
-    // Not a row of the theory above, since half a character does not survive the way of a test's data.
+    [Theory]
+    [InlineData("days", "1.5", FieldProblemCode.NotInteger)]
+    [InlineData("days", "1,000", FieldProblemCode.NotInteger)]
+    [InlineData("days", "1 000", FieldProblemCode.NotInteger)]
+    [InlineData("days", "-", FieldProblemCode.NotInteger)]
+    [InlineData("days", "ten", FieldProblemCode.NotInteger)]
+    [InlineData("days", "٣", FieldProblemCode.NotInteger)]
+    [InlineData("days", "0", FieldProblemCode.OutOfRange)]
+    [InlineData("days", "-5", FieldProblemCode.OutOfRange)]
+    [InlineData("days", "3651", FieldProblemCode.OutOfRange)]
+    [InlineData("days", "99999999999999999999", FieldProblemCode.OutOfRange)]
+    [InlineData("direction", "transit", FieldProblemCode.NotAChoice)]
+    [InlineData("direction", "Import", FieldProblemCode.NotAChoice)]
+    public async Task What_is_no_such_number_and_no_choice_is_refused(string field, string value, FieldProblemCode code) =>
+        Assert.Equal(
+            [new(field, code)],
+            await RefusedAsync(Refusal.Values, () => _records.CreateAsync(_writer, "company", Companies.Entered(("code", "A1"), ("name", "First"), (field, value)), Cancel)));
+
+    [Fact]
+    public async Task A_number_and_a_choice_are_kept_changed_and_taken_away()
+    {
+        // However a number was typed, it is kept in one way.
+        var made = await _records.CreateAsync(_writer, "company", Companies.Entered(("code", "A1"), ("name", "First"), ("days", " +075 "), ("direction", "import")), Cancel);
+        Assert.Equal(("75", "import"), await ValuesAsync());
+
+        made = await _records.UpdateAsync(_writer, "company", made, Companies.Entered(("days", "3650"), ("direction", "export")), Cancel);
+        Assert.Equal(("3650", "export"), await ValuesAsync());
+
+        await _records.UpdateAsync(_writer, "company", made, Companies.Entered(("days", ""), ("direction", null)), Cancel);
+        Assert.Equal((null, null), await ValuesAsync());
+
+        async Task<(string?, string?)> ValuesAsync()
+        {
+            var values = (await _records.FindAsync(_reader, "company", made.Id, Cancel)).Values;
+            return (values["days"], values["direction"]);
+        }
+    }
+
+    // Not a row of a theory, since half a character does not survive the way of a test's data.
     [Fact]
     public async Task Half_a_character_is_refused() =>
         Assert.Equal(
@@ -165,6 +204,23 @@ public sealed class RecordsTests : IAsyncLifetime
         var page = await _records.ListAsync(_reader, "company", new RecordOrder("taxCode", descending), cancel: Cancel);
 
         Assert.Equal(expected, string.Join(' ', page.Records.Select(record => record.Values["code"])));
+    }
+
+    [Theory]
+    [InlineData("days", false, "9 10 100 -")]
+    [InlineData("days", true, "100 10 9 -")]
+    [InlineData("direction", false, "import export -")]
+    [InlineData("direction", true, "export import -")]
+    public async Task Numbers_are_sorted_by_size_and_choices_as_they_are_listed(string field, bool descending, string expected)
+    {
+        foreach (var (index, value) in expected.Split(' ').Order(StringComparer.Ordinal).Index())
+        {
+            await _records.CreateAsync(_writer, "company", Companies.Entered(("code", $"A{index}"), ("name", "Name"), (field, value == "-" ? null : value)), Cancel);
+        }
+
+        var page = await _records.ListAsync(_reader, "company", new RecordOrder(field, descending), cancel: Cancel);
+
+        Assert.Equal(expected, string.Join(' ', page.Records.Select(record => record.Values[field] ?? "-")));
     }
 
     private Task<RecordVersion> CreateAsync(string code, string name) => _records.CreateAsync(_writer, "company", Companies.Entered(("code", code), ("name", name)), Cancel);

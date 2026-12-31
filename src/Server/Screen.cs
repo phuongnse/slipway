@@ -32,7 +32,7 @@ internal static class Screen
         var html = File.ReadAllText(Path.Combine(app.Environment.WebRootPath, "index.html"));
         app.MapGet("/", (HttpContext context) => WhenSignedInAsync(context, () =>
         {
-            if (FirstOf(application, SignIn.RolesOf(context.User)) is { } first)
+            if (FirstOf(application, SignIn.PersonOf(context.User).Roles) is { } first)
             {
                 context.Response.Redirect(first);
                 return Task.CompletedTask;

@@ -42,6 +42,16 @@ public sealed class RecordsApiTests : IAsyncLifetime
         Assert.Equal("""{"records":[],"total":1,"pageSize":50}""", await _keeper.Http.GetStringAsync($"{Companies}?page=1", Cancel));
     }
 
+    [Fact]
+    public async Task What_somebody_changes_is_remembered_under_their_name()
+    {
+        await SendAsync(HttpMethod.Post, Companies, """{ "values": { "code": "A1", "name": "First" } }""");
+
+        Assert.Equal(
+            ["programme-keeper 1 permits company"],
+            await _slipway.ReadSqlAsync("SELECT concat_ws(' ', name, version, application, entity) FROM slipway.history JOIN slipway.person ON person = id"));
+    }
+
     [Theory]
     [InlineData("", "A1 B2")]
     [InlineData("?descending=true", "B2 A1")]

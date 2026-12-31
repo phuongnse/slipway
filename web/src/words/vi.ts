@@ -16,9 +16,12 @@ export const vi: Words = {
   range: (from, to, total) => `${from}–${to} trong ${total}`,
   wrong: {
     unknown: () => 'Mục này không còn nữa. Hãy tải lại trang.',
-    missing: () => 'Chưa nhập.',
+    missing: ({ type }) => (type === 'choice' ? 'Chưa chọn.' : 'Chưa nhập.'),
     notText: () => 'Có ký tự không lưu được.',
     tooLong: ({ maxLength }) => `Nhập tối đa ${maxLength} ký tự.`,
+    notInteger: () => 'Nhập một số nguyên, chẳng hạn 90.',
+    outOfRange: ({ min, max }) => `Nhập số từ ${min} đến ${max}.`,
+    notAChoice: () => 'Lựa chọn này không còn nữa. Hãy tải lại trang.',
     taken: () => 'Giá trị này đã được dùng.',
   },
   failed: {

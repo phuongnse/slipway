@@ -4,8 +4,8 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// The records of an application. This is the one way to them, and all that it does is done for somebody with some
-/// roles: it asks what those allow before anything else.
+/// The records of an application. This is the one way to them, and all that it does is done for a person: it asks what
+/// their roles allow before anything else, and keeps who changed what.
 /// </summary>
 public sealed class Records
 {
@@ -28,17 +28,17 @@ public sealed class Records
 
     /// <param name="page">Which page, from 0.</param>
     /// <exception cref="RefusedRecordException">No role allows it, or there is no such field to sort by.</exception>
-    public async Task<RecordPage> ListAsync(IReadOnlyCollection<string> roles, string entity, RecordOrder order = default, int page = 0, CancellationToken cancel = default)
+    public async Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, CancellationToken cancel = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
-        var fields = Allowed(roles, RecordAction.Read, entity).Fields;
+        var fields = Allowed(person, RecordAction.Read, entity).Fields;
         var by = order.By is null ? fields[0] : fields.FirstOrDefault(field => field.Name == order.By)
             ?? throw new RefusedRecordException(Refusal.Values, [new FieldProblem(order.By, FieldProblemCode.Unknown)]);
         await using var command = _source.CreateCommand(
             $"""
             SELECT count(*) FROM {_sql.Table(entity)};
             SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)}
-            ORDER BY {Sql.Column(by.Name)} COLLATE "{_order}" {(order.Descending ? "DESC" : "ASC")} NULLS LAST, {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
+            ORDER BY {OrderOf(by)} {(order.Descending ? "DESC" : "ASC")} NULLS LAST, {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         await reader.ReadAsync(cancel);
@@ -47,70 +47,99 @@ public sealed class Records
         var records = new List<Record>();
         while (await reader.ReadAsync(cancel))
         {
-            records.Add(await ReadAsync(reader, fields, cancel));
+            records.Add(Read(reader, fields));
         }
 
         return new RecordPage(records, total);
     }
 
     /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
-    public async Task<Record> FindAsync(IReadOnlyCollection<string> roles, string entity, Guid id, CancellationToken cancel = default)
+    public async Task<Record> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default)
     {
-        var fields = Allowed(roles, RecordAction.Read, entity).Fields;
+        var fields = Allowed(person, RecordAction.Read, entity).Fields;
         await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1", [id]);
-        await using var reader = await command.ExecuteReaderAsync(cancel);
-        return await reader.ReadAsync(cancel) ? await ReadAsync(reader, fields, cancel) : throw new RefusedRecordException(Refusal.NotFound, []);
+        return await FoundAsync(command, fields, cancel);
     }
 
     /// <exception cref="RefusedRecordException">No role allows it, or some values are wrong.</exception>
-    public async Task<RecordVersion> CreateAsync(IReadOnlyCollection<string> roles, string entity, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
+    public async Task<RecordVersion> CreateAsync(Person person, string entity, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
     {
-        var id = Guid.CreateVersion7();
-        var values = await CheckedAsync(entity, id, Allowed(roles, RecordAction.Create, entity).Fields, entered, cancel);
+        var made = new RecordVersion(Guid.CreateVersion7(), 1);
+        var values = await CheckedAsync(entity, made.Id, Allowed(person, RecordAction.Create, entity).Fields, entered, cancel);
         var columns = string.Concat(values.Keys.Select(field => $", {Sql.Column(field)}"));
-        var places = string.Concat(values.Keys.Select((_, index) => $", ${index + 2}"));
-        await WriteAsync($"INSERT INTO {_sql.Table(entity)} ({Sql.Id}, {Sql.Version}{columns}) VALUES ($1, 1{places})", [id, .. values.Values], cancel);
-        return new RecordVersion(id, 1);
+        var places = string.Concat(values.Keys.Select((_, index) => $", ${index + 3}"));
+        var changes = values.Where(value => value.Value is not null).ToDictionary(value => value.Key, value => new Change(null, Entry.TextOf(value.Value)));
+        await using var batch = _source.CreateBatch();
+        await WriteAsync(
+            batch, $"INSERT INTO {_sql.Table(entity)} ({Sql.Id}, {Sql.Version}{columns}) VALUES ($1, $2{places})", [made.Id, made.Version, .. values.Values],
+            History.Entry(_application.Name, entity, made, person, changes), cancel);
+        return made;
     }
 
     /// <param name="seen">The record as the person saw it. When it has changed since, nothing is written.</param>
     /// <param name="entered">Only the fields that are to change.</param>
+    /// <returns>The version that the record has now, which is the one that was seen when every value is as it was.</returns>
     /// <exception cref="RefusedRecordException">No role allows it, some values are wrong, or the record is gone or has changed.</exception>
     public async Task<RecordVersion> UpdateAsync(
-        IReadOnlyCollection<string> roles, string entity, RecordVersion seen, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
+        Person person, string entity, RecordVersion seen, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
     {
-        var fields = Allowed(roles, RecordAction.Update, entity).Fields.Where(field => entered.ContainsKey(field.Name));
+        var fields = Allowed(person, RecordAction.Update, entity).Fields.Where(field => entered.ContainsKey(field.Name)).ToList();
         var values = await CheckedAsync(entity, seen.Id, fields, entered, cancel);
-        var changes = string.Concat(values.Keys.Select((field, index) => $", {Sql.Column(field)} = ${index + 3}"));
-        if (await WriteAsync(
-            $"UPDATE {_sql.Table(entity)} SET {Sql.Version} = {Sql.Version} + 1{changes} WHERE {Sql.Id} = $1 AND {Sql.Version} = $2", [seen.Id, seen.Version, .. values.Values], cancel) == 0)
+        await using var connection = await _source.OpenConnectionAsync(cancel);
+        await using var transaction = await connection.BeginTransactionAsync(cancel);
+
+        // Nobody else can change it from here on, so what is read now is what the change replaces.
+        await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR UPDATE", [seen.Id], connection);
+        var before = await FoundAsync(command, fields, cancel);
+        if (before.Version != seen)
         {
-            await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1", [seen.Id]);
-            throw new RefusedRecordException(await command.ExecuteScalarAsync(cancel) is null ? Refusal.NotFound : Refusal.Changed, []);
+            throw new RefusedRecordException(Refusal.Changed, []);
         }
 
-        return seen with { Version = seen.Version + 1 };
+        var changes = values.Select(value => (Field: value.Key, Change: new Change(before.Values[value.Key], Entry.TextOf(value.Value))))
+            .Where(value => value.Change.Old != value.Change.New).ToDictionary(value => value.Field, value => value.Change);
+        if (changes.Count == 0)
+        {
+            return seen;
+        }
+
+        var made = seen with { Version = seen.Version + 1 };
+        var sets = string.Concat(changes.Keys.Select((field, index) => $", {Sql.Column(field)} = ${index + 3}"));
+        await using var batch = new NpgsqlBatch(connection);
+        await WriteAsync(
+            batch, $"UPDATE {_sql.Table(entity)} SET {Sql.Version} = $2{sets} WHERE {Sql.Id} = $1", [made.Id, made.Version, .. changes.Keys.Select(field => values[field])],
+            History.Entry(_application.Name, entity, made, person, changes), cancel);
+        await transaction.CommitAsync(cancel);
+        return made;
     }
 
     private static string ColumnsOf(IReadOnlyList<Field> fields) =>
         string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Version).Prepend(Sql.Id));
 
-    /// <summary>Reads the columns that <see cref="ColumnsOf"/> names.</summary>
-    private static async Task<Record> ReadAsync(NpgsqlDataReader reader, IReadOnlyList<Field> fields, CancellationToken cancel)
+    /// <summary>Texts as the language has them, whole numbers by size, and choices as the application lists them.</summary>
+    private string OrderOf(Field field) => field.Type switch
     {
-        var values = new Dictionary<string, string?>();
-        foreach (var (index, field) in fields.Index())
-        {
-            values[field.Name] = await reader.IsDBNullAsync(index + 2, cancel) ? null : reader.GetString(index + 2);
-        }
+        FieldType.Text => $"{Sql.Column(field.Name)} COLLATE \"{_order}\"",
+        FieldType.Integer => Sql.Column(field.Name),
+        FieldType.Choice => $"array_position(ARRAY[{string.Join(", ", field.Choices.Select(choice => $"'{choice.Name}'"))}], {Sql.Column(field.Name)})",
+        _ => throw new InvalidOperationException($"Nothing says the order of a field of type {field.Type}."),
+    };
 
-        return new Record(new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)), values);
+    private static async Task<Record> FoundAsync(NpgsqlCommand command, IReadOnlyList<Field> fields, CancellationToken cancel)
+    {
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        return await reader.ReadAsync(cancel) ? Read(reader, fields) : throw new RefusedRecordException(Refusal.NotFound, []);
     }
 
-    private Entity Allowed(IReadOnlyCollection<string> roles, RecordAction action, string entity) =>
-        _application.May(roles, action, entity) ? _application.Entities[entity] : throw new RefusedRecordException(Refusal.NotAllowed, []);
+    /// <summary>Reads the columns that <see cref="ColumnsOf"/> names.</summary>
+    private static Record Read(NpgsqlDataReader reader, IReadOnlyList<Field> fields) => new(
+        new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)),
+        fields.Index().ToDictionary(field => field.Item.Name, field => Entry.TextOf(reader.GetValue(field.Index + 2))));
 
-    private async Task<Dictionary<string, string?>> CheckedAsync(string entity, Guid id, IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel)
+    private Entity Allowed(Person person, RecordAction action, string entity) =>
+        _application.May(person.Roles, action, entity) ? _application.Entities[entity] : throw new RefusedRecordException(Refusal.NotAllowed, []);
+
+    private async Task<Dictionary<string, object?>> CheckedAsync(string entity, Guid id, IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel)
     {
         var (values, problems) = Entry.Read(fields, entered);
 
@@ -127,12 +156,17 @@ public sealed class Records
         return problems.Count == 0 ? values : throw new RefusedRecordException(Refusal.Values, problems);
     }
 
-    private async Task<int> WriteAsync(string sql, IEnumerable<object?> values, CancellationToken cancel)
+    /// <summary>Writes a record together with its entry in the history: both, or neither.</summary>
+    private async Task WriteAsync(NpgsqlBatch batch, string sql, IEnumerable<object?> values, NpgsqlBatchCommand entry, CancellationToken cancel)
     {
-        await using var command = Command(sql, values);
+        // The commands of a batch run in one transaction, whether or not one has begun already.
+        var record = new NpgsqlBatchCommand(sql);
+        Add(record.Parameters, values);
+        batch.BatchCommands.Add(record);
+        batch.BatchCommands.Add(entry);
         try
         {
-            return await command.ExecuteNonQueryAsync(cancel);
+            await batch.ExecuteNonQueryAsync(cancel);
         }
         catch (PostgresException problem) when (problem.SqlState == PostgresErrorCodes.UniqueViolation && _unique.TryGetValue(problem.ConstraintName ?? "", out var field))
         {
@@ -141,15 +175,20 @@ public sealed class Records
         }
     }
 
-    private NpgsqlCommand Command(string sql, IEnumerable<object?> values)
+    /// <param name="connection">The one whose transaction it belongs to, if there is one.</param>
+    private NpgsqlCommand Command(string sql, IEnumerable<object?> values, NpgsqlConnection? connection = null)
     {
-        var command = _source.CreateCommand(sql);
+        var command = connection is null ? _source.CreateCommand(sql) : new NpgsqlCommand(sql, connection);
+        Add(command.Parameters, values);
+        return command;
+    }
+
+    private static void Add(NpgsqlParameterCollection parameters, IEnumerable<object?> values)
+    {
         foreach (var value in values)
         {
-            command.Parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
+            parameters.Add(new NpgsqlParameter { Value = value ?? DBNull.Value });
         }
-
-        return command;
     }
 }
 

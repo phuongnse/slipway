@@ -36,9 +36,12 @@ export const en: Words = {
   range: (from, to, total) => `${from}–${to} of ${total}`,
   wrong: {
     unknown: () => 'This is no longer asked for. Load the page again.',
-    missing: () => 'Enter something here.',
+    missing: ({ type }) => (type === 'choice' ? 'Choose one.' : 'Enter something here.'),
     notText: () => 'This has characters that cannot be kept.',
     tooLong: ({ maxLength }) => `Enter at most ${maxLength} characters.`,
+    notInteger: () => 'Enter a whole number, such as 90.',
+    outOfRange: ({ min, max }) => `Enter a number from ${min} to ${max}.`,
+    notAChoice: () => 'This can no longer be chosen. Load the page again.',
     taken: () => 'This is taken already.',
   },
   failed: {

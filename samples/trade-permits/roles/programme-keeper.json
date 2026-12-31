@@ -1,1 +1,7 @@
-{ "records": [{ "entity": "company", "may": ["read", "create", "update"] }] }
+{
+  "records": [
+    { "entity": "programme", "may": ["read", "create", "update"] },
+    { "entity": "product", "may": ["read", "create", "update"] },
+    { "entity": "company", "may": ["read", "create", "update"] }
+  ]
+}

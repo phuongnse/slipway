@@ -1,0 +1,31 @@
+{
+  "label": { "vi": "Chương trình", "en": "Programme" },
+  "fields": [
+    {
+      "name": "name",
+      "label": { "vi": "Tên", "en": "Name" },
+      "type": "text",
+      "required": true,
+      "unique": true,
+      "maxLength": 200
+    },
+    {
+      "name": "direction",
+      "label": { "vi": "Chiều", "en": "Direction" },
+      "type": "choice",
+      "required": true,
+      "choices": [
+        { "name": "import", "label": { "vi": "Nhập khẩu", "en": "Import" } },
+        { "name": "export", "label": { "vi": "Xuất khẩu", "en": "Export" } }
+      ]
+    },
+    {
+      "name": "days",
+      "label": { "vi": "Hiệu lực (ngày)", "en": "Valid for (days)" },
+      "type": "integer",
+      "required": true,
+      "min": 1,
+      "max": 3650
+    }
+  ]
+}

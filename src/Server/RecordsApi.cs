@@ -24,17 +24,17 @@ internal static class RecordsApi
                 return TypedResults.BadRequest();
             }
 
-            var (found, total) = await from.ListAsync(SignIn.RolesOf(person), entity, new RecordOrder(sort, descending), page, cancel);
+            var (found, total) = await from.ListAsync(SignIn.PersonOf(person), entity, new RecordOrder(sort, descending), page, cancel);
             return TypedResults.Ok(new Listed([.. found.Select(ListedRecord.Of)], total, Records.PageSize));
         });
         records.MapGet("/{id:guid}", async (string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel) =>
-            TypedResults.Ok(ListedRecord.Of(await from.FindAsync(SignIn.RolesOf(person), entity, id, cancel))));
+            TypedResults.Ok(ListedRecord.Of(await from.FindAsync(SignIn.PersonOf(person), entity, id, cancel))));
 
         // Both take JSON only. A form of another site cannot send that, and a browser asks before a script of one may.
         records.MapPost("", async (string entity, Added added, [FromServices] Records to, ClaimsPrincipal person, CancellationToken cancel) =>
-            TypedResults.Created((string?)null, await to.CreateAsync(SignIn.RolesOf(person), entity, added.Values, cancel)));
+            TypedResults.Created((string?)null, await to.CreateAsync(SignIn.PersonOf(person), entity, added.Values, cancel)));
         records.MapPatch("/{id:guid}", async (string entity, Guid id, Changed changed, [FromServices] Records to, ClaimsPrincipal person, CancellationToken cancel) =>
-            TypedResults.Ok(await to.UpdateAsync(SignIn.RolesOf(person), entity, new RecordVersion(id, changed.Version), changed.Values, cancel)));
+            TypedResults.Ok(await to.UpdateAsync(SignIn.PersonOf(person), entity, new RecordVersion(id, changed.Version), changed.Values, cancel)));
     }
 
     private static readonly Dictionary<Refusal, int> _statuses = new()

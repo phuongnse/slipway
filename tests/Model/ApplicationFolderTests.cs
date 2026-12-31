@@ -51,6 +51,23 @@ public sealed class ApplicationFolderTests : IDisposable
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": 1 }"""), ProblemCode.Value, "/fields/0/unique" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "maxLength": 0 }"""), ProblemCode.Value, "/fields/0/maxLength" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "a/b~c": 1 }"""), ProblemCode.Unknown, "/fields/0/a~1b~0c" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "max": 5 }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": 5 }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": 5, "max": 4 }"""), ProblemCode.Value, "/fields/0" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": 1.5, "max": 4 }"""), ProblemCode.Value, "/fields/0/min" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": "1", "max": 4 }"""), ProblemCode.Value, "/fields/0/min" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9007199254740992 }"""), ProblemCode.Value, "/fields/0/max" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": -9007199254740992, "max": 1 }"""), ProblemCode.Value, "/fields/0/min" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 4, "maxLength": 2 }"""), ProblemCode.Unknown, "/fields/0/maxLength" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "min": 1 }"""), ProblemCode.Unknown, "/fields/0/min" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "choices": [] }"""), ProblemCode.Unknown, "/fields/0/choices" },
+        { Company, Entity($$"""{ "name": "days", {{Label}}, "type": "int", "min": 1, "max": 4 }"""), ProblemCode.Value, "/fields/0/type" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice" }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [] }"""), ProblemCode.Value, "/fields/0/choices" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import" }] }"""), ProblemCode.Missing, "/fields/0/choices/0" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "to import", {{Label}} }] }"""), ProblemCode.Value, "/fields/0/choices/0/name" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import", {{Label}} }, { "name": "import", {{Label}} }] }"""), ProblemCode.Twice, "/fields/0/choices/1/name" },
+        { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import", "label": { "vi": "Nhập" } }] }"""), ProblemCode.Missing, "/fields/0/choices/0/label" },
         { Companies, $$"""{ {{Label}}, "content": [] }""", ProblemCode.Value, "/content" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "chart", "of": "company" }] }""", ProblemCode.Value, "/content/0/show" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "person" }] }""", ProblemCode.Unknown, "/content/0/of" },
@@ -115,6 +132,25 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal(("office", "Văn phòng"), (office.Key, office.Value.Label["vi"]));
         Assert.Equal(["companies"], office.Value.Pages);
         Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["officer"].Records).May);
+    }
+
+    [Fact]
+    public void A_field_can_be_a_whole_number_or_a_choice()
+    {
+        var (application, problems) = Read(new(_files)
+        {
+            [Company] = Entity($$"""
+                { "name": "days", {{Label}}, "type": "integer", "unique": true, "min": -9007199254740991, "max": 9007199254740991 },
+                { "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import", "label": { "vi": "Nhập", "en": "In" } }, { "name": "export", {{Label}} }] }
+                """),
+        });
+
+        Assert.Empty(problems);
+        var fields = application!.Entities["company"].Fields;
+        Assert.Equal((FieldType.Integer, -9007199254740991, 9007199254740991), (fields[0].Type, fields[0].Min, fields[0].Max));
+        Assert.Equal((FieldType.Choice, null, null), (fields[1].Type, fields[1].Min, fields[1].Max));
+        Assert.Equal(["import", "export"], fields[1].Choices.Select(choice => choice.Name));
+        Assert.Equal("Nhập", fields[1].Choices[0].Label["vi"]);
     }
 
     [Fact]
