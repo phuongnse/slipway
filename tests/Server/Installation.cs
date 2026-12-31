@@ -49,9 +49,26 @@ internal sealed class Installation : IAsyncDisposable
         return browser;
     }
 
+    private CookieAuthenticationOptions Sessions =>
+        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+
     /// <summary>Sessions are judged from now on as if so much time had passed.</summary>
-    public void MoveOn(TimeSpan time) => _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
-        .Get(CookieAuthenticationDefaults.AuthenticationScheme).TimeProvider = new LaterClock(time);
+    public void MoveOn(TimeSpan time) => Sessions.TimeProvider = new LaterClock(time);
+
+    /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>
+    public void CloseBrowsersThatAsk(string path)
+    {
+        var validate = Sessions.Events.OnValidatePrincipal;
+        Sessions.Events.OnValidatePrincipal = context =>
+        {
+            if (context.Request.Path == path)
+            {
+                context.HttpContext.RequestAborted = new CancellationToken(canceled: true);
+            }
+
+            return validate(context);
+        };
+    }
 
     public Task RunSqlAsync(string sql) => Postgres.RunAsync(_database, sql);
 

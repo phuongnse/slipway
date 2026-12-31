@@ -93,7 +93,7 @@ internal static partial class SignIn
     private static async Task KnowAgainAsync(CookieValidatePrincipalContext context)
     {
         var session = context.Principal!.FindFirst(SessionClaim)!;
-        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), context.HttpContext.RequestAborted);
+        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value));
         if (person is null)
         {
             // They have signed out, or the database was made anew. Whoever it is can sign in again.

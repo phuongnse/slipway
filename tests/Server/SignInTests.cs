@@ -86,6 +86,21 @@ public sealed class SignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Whoever_signs_out_and_closes_the_browser_at_once_is_signed_out()
+    {
+        using var officer = await _slipway.SignedInAsync("officer", "officer");
+        using var copy = new HttpClient(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = _slipway.Address };
+        copy.DefaultRequestHeaders.Add("Cookie", officer.Cookies.GetCookieHeader(_slipway.Address));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(copy));
+        _slipway.CloseBrowsersThatAsk("/sign-out");
+
+        // Nobody is there to see the answer, whatever it is.
+        using var unseen = await copy.PostAsync("/sign-out", null, Cancel);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(copy));
+    }
+
+    [Fact]
     public async Task Whoever_signs_in_again_is_the_same_person_and_brings_their_new_name()
     {
         using var before = await _slipway.SignedInAsync("officer", "officer");

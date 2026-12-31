@@ -35,10 +35,10 @@ public class PeopleTests
         var person = await people.MeetAsync("issuer", "1", "a", Cancel);
 
         var over = await people.StartSessionAsync(person, TimeSpan.FromSeconds(-1), Cancel);
-        Assert.Null(await people.FindAsync(over, Cancel));
+        Assert.Null(await people.FindAsync(over));
 
         var open = await people.StartSessionAsync(person, TimeSpan.FromHours(1), Cancel);
-        Assert.Equal(person, (await people.FindAsync(open, Cancel))?.Id);
+        Assert.Equal(person, (await people.FindAsync(open))?.Id);
 
         // The one that is left is the open one, or this would fail.
         await Postgres.RunAsync(address, "ALTER TABLE slipway.session ADD CHECK (until > now())");

@@ -63,7 +63,7 @@ public sealed class People
         return id;
     }
 
-    /// <summary>Ends a session. Nothing can cancel that, or whoever signs out and closes the browser at once would stay signed in.</summary>
+    /// <summary>Ends a session. Like <see cref="FindAsync(Guid)"/>, which comes before it, nothing can cancel that.</summary>
     public async Task EndSessionAsync(Guid session)
     {
         await using var command = _source.CreateCommand("DELETE FROM slipway.session WHERE id = $1");
@@ -71,9 +71,13 @@ public sealed class People
         await command.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
-    /// <returns>Whose session it is, with the roles that they have now, or null when there is no such session.</returns>
-    public async Task<Person?> FindAsync(Guid session, CancellationToken cancel = default) =>
-        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND until > now())", [session], cancel)).SingleOrDefault();
+    /// <summary>
+    /// Asks whose session it is. Every request begins with that, also the one that signs out. If it could be cancelled,
+    /// whoever signs out and closes the browser at once would stay signed in.
+    /// </summary>
+    /// <returns>The person with the roles that they have now, or null when there is no such session.</returns>
+    public async Task<Person?> FindAsync(Guid session) =>
+        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND until > now())", [session], CancellationToken.None)).SingleOrDefault();
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
     public Task<IReadOnlyList<Person>> FindAsync(string name, CancellationToken cancel = default) =>
