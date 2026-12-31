@@ -7,7 +7,7 @@ namespace Slipway.Server.Data;
 /// The records of an application. This is the one way to them, and all that it does is done for somebody with some
 /// roles: it asks what those allow before anything else.
 /// </summary>
-public sealed class Records : IAsyncDisposable
+public sealed class Records
 {
     public const int PageSize = 50;
 
@@ -17,46 +17,13 @@ public sealed class Records : IAsyncDisposable
     private readonly string _order;
     private readonly IReadOnlyDictionary<string, string> _unique;
 
-    private Records(Application application, NpgsqlDataSource source, Sql sql, string order, IReadOnlyDictionary<string, string> unique)
+    internal Records(Application application, NpgsqlDataSource source, Sql sql, string order, IReadOnlyDictionary<string, string> unique)
     {
         _application = application;
         _sql = sql;
         _order = order;
         _source = source;
         _unique = unique;
-    }
-
-    /// <summary>Opens a database and makes it fit the application.</summary>
-    /// <returns>The records, or everything that stands in the way. Nothing was changed then.</returns>
-    public static async Task<(Records? Records, IReadOnlyList<Problem> Problems)> OpenAsync(string database, Application application, CancellationToken cancel = default)
-    {
-        NpgsqlDataSource? source = null;
-        Records? records = null;
-        try
-        {
-            source = NpgsqlDataSource.Create(database);
-            await using var connection = await source.OpenConnectionAsync(cancel);
-            var sql = new Sql(application.Name);
-            var (unique, problems) = await new Tables(application, sql, connection).FitAsync(cancel);
-            if (problems.Count == 0)
-            {
-                records = new Records(application, source, sql, await OrderOfAsync(application.Languages[0], connection, cancel), unique);
-            }
-
-            return (records, problems);
-        }
-        catch (Exception problem) when (problem is NpgsqlException or ArgumentException)
-        {
-            return (null, [new Problem(ProblemCode.Database, "", "", $"The database cannot be used. {problem.Message}")]);
-        }
-        finally
-        {
-            // The records close it later. Without them nobody would.
-            if (records is null && source is not null)
-            {
-                await source.DisposeAsync();
-            }
-        }
     }
 
     /// <param name="page">Which page, from 0. The records are in the order of their first field, as the first language of the application has it.</param>
@@ -119,17 +86,6 @@ public sealed class Records : IAsyncDisposable
         }
 
         return seen with { Version = seen.Version + 1 };
-    }
-
-    public ValueTask DisposeAsync() => _source.DisposeAsync();
-
-    /// <summary>What PostgreSQL calls the order of a language, or the order that it has for all others.</summary>
-    private static async Task<string> OrderOfAsync(string language, NpgsqlConnection connection, CancellationToken cancel)
-    {
-        const string Others = "und-x-icu";
-        var own = $"{language}-x-icu";
-        await using var command = new NpgsqlCommand("SELECT 1 FROM pg_collation WHERE collname = $1", connection) { Parameters = { new() { Value = own } } };
-        return await command.ExecuteScalarAsync(cancel) is null ? Others : own;
     }
 
     private Entity Allowed(IReadOnlyCollection<string> roles, RecordAction action, string entity) =>

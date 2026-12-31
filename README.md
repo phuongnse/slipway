@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it reads an application, checks it, makes the tables for its records, and shows a page with its own name. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it reads an application, checks it, and makes the tables for its records. People sign in and reach the records that their roles allow, but not on screen yet: there is only a page with Slipway's own name. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -12,19 +12,33 @@ You need three things:
 
 - **The .NET SDK 10.0.3xx**, such as 10.0.300. Other versions of .NET 10 do not work. Pick it from the [list of downloads](https://dotnet.microsoft.com/download/dotnet/10.0).
 - **[Node.js](https://nodejs.org)** 22.12 or newer.
-- **[Docker](https://docs.docker.com/get-docker)**, which runs the database.
+- **[Docker](https://docs.docker.com/get-docker)**, which runs the database and [Keycloak](https://www.keycloak.org), where people sign in.
 
 ```sh
 scripts/build.sh
 docker compose up --wait
-dotnet run --project src/Server -- --application samples/trade-permits --database "Host=localhost;Port=54320;Username=slipway;Password=only-for-trying"
+dotnet run --project src/Server
 ```
 
-Then open the address that it prints.
+Open http://localhost:5080 and sign in as `programme-keeper`. The password is the same word.
+
+Slipway knows you now, but you may not do anything yet. Give yourself a role, in a second terminal:
+
+```sh
+dotnet run --project src/Server -- give programme-keeper programme-keeper
+```
+
+The first word is the role and the second the person. http://localhost:5080/api/trade-permits/records/company now shows the companies: none so far. `take` takes the role away again, and `people` lists everybody with their roles.
+
+The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way: that role may only look.
+
+When you are done, `docker compose down` stops both and keeps the records, the people and their roles. With `--volumes` they are deleted too.
+
+## What it runs
 
 `samples/trade-permits` is an application: a folder of files that describe it. Make a mistake in one of them and start again. Slipway then tells you everything that is wrong, and where.
 
-When you are done, `docker compose down` stops the database and keeps what is in it. With `--volumes` it is deleted too.
+Which application, database and sign-in it uses stands in `src/Server/Properties/launchSettings.json`. That file is only for trying Slipway out. Elsewhere you say it when you start Slipway, and it tells you what is missing.
 
 ## Change something
 

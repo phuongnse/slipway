@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using Npgsql;
 using Slipway.Server;
 
@@ -14,7 +13,7 @@ public class StartTests
         {
             await File.WriteAllTextAsync(Path.Combine(folder.FullName, "application.json"), """{ "name": "permits", "languages": ["vi"], "colour": "red" }""", TestContext.Current.CancellationToken);
 
-            var (code, errors) = await RunAsync("--application", folder.FullName);
+            var (code, _, errors) = await Installation.RunAsync("--application", folder.FullName);
 
             Assert.Equal(1, code);
             Assert.Contains("application.json /colour", errors, StringComparison.Ordinal);
@@ -26,25 +25,40 @@ public class StartTests
     }
 
     [Fact]
-    public async Task Without_an_application_nothing_runs() => Assert.Equal(1, (await RunAsync()).Code);
+    public async Task Every_setting_that_is_missing_is_told_at_once()
+    {
+        var (code, _, errors) = await Installation.RunAsync();
+
+        Assert.Equal(1, code);
+        Assert.All(["--application", "--database", "--signIn:address", "--signIn:client", "signIn__secret"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
+    }
 
     [Fact]
     public async Task Without_its_database_an_application_does_not_run()
     {
-        var application = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+        var (code, _, errors) = await Installation.RunAsync(Installation.Settings("Host=127.0.0.1;Port=1;Username=nobody", "http://127.0.0.1:1"));
 
-        Assert.Equal(1, (await RunAsync("--application", application)).Code);
-        Assert.Equal(1, (await RunAsync("--application", application, "--database", "Host=127.0.0.1;Port=1;Username=nobody")).Code);
+        Assert.Equal(1, code);
+        Assert.Contains("The database cannot be used.", errors, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData("http://keycloak.example.com/realms/slipway")]
+    [InlineData("keycloak.example.com/realms/slipway")]
+    public async Task Without_encryption_people_sign_in_on_the_same_machine_only(string address)
+    {
+        var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => SlipwayServer.BuildAsync(Installation.Settings("Host=127.0.0.1;Port=1", address)));
+
+        Assert.Contains(address, Assert.Single(refused.Problems).Message, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 60_000)]
     public async Task The_connections_to_the_database_are_closed_when_the_server_ends()
     {
-        var application = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
         // With a pool, as somebody has who starts it.
         var database = new NpgsqlConnectionStringBuilder(await Postgres.NewDatabaseAsync()) { Pooling = true }.ConnectionString;
 
-        await using (await SlipwayServer.BuildAsync(["--application", application, "--database", database]))
+        await using (await SlipwayServer.BuildAsync(Installation.Settings(database, "http://127.0.0.1:1")))
         {
         }
 
@@ -55,23 +69,6 @@ public class StartTests
         while (await command.ExecuteScalarAsync(TestContext.Current.CancellationToken) is not 0L)
         {
             await Task.Delay(10, TestContext.Current.CancellationToken);
-        }
-    }
-
-    /// <summary>Runs the program itself, as somebody does who starts it.</summary>
-    private static async Task<(int Code, string Errors)> RunAsync(params string[] args)
-    {
-        var start = new ProcessStartInfo("dotnet", [typeof(SlipwayServer).Assembly.Location, "--urls", "http://127.0.0.1:0", .. args]) { RedirectStandardError = true };
-        using var server = Process.Start(start)!;
-        try
-        {
-            var errors = await server.StandardError.ReadToEndAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(30), TestContext.Current.CancellationToken);
-            await server.WaitForExitAsync(TestContext.Current.CancellationToken);
-            return (server.ExitCode, errors);
-        }
-        finally
-        {
-            server.Kill();
         }
     }
 }

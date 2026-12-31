@@ -9,6 +9,7 @@ public sealed class RecordsTests : IAsyncLifetime
     private static readonly string[] _writer = ["writer"];
 
     private string _database = "";
+    private Database _opened = null!;
     private Records _records = null!;
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
@@ -16,10 +17,11 @@ public sealed class RecordsTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         _database = await Postgres.NewDatabaseAsync();
-        _records = (await Records.OpenAsync(_database, Companies.With(Companies.Code, Companies.Name, Companies.TaxCode), Cancel)).Records!;
+        _opened = await Database.OpenAsync(_database, Cancel);
+        _records = await _opened.FitAsync(Companies.With(Companies.Code, Companies.Name, Companies.TaxCode), Cancel);
     }
 
-    public ValueTask DisposeAsync() => _records.DisposeAsync();
+    public ValueTask DisposeAsync() => _opened.DisposeAsync();
 
     [Fact]
     public async Task A_record_is_kept_and_changed_in_the_fields_that_are_named()

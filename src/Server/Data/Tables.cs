@@ -10,9 +10,6 @@ namespace Slipway.Server.Data;
 /// </summary>
 internal sealed class Tables(Application application, Sql sql, NpgsqlConnection connection)
 {
-    // Any number will do, as long as nothing else in this database locks it.
-    private const long Starting = 0x534C4950;
-
     private readonly List<Problem> _problems = [];
 
     /// <returns>The field behind each unique rule, by the name that the rule has in the database, or everything that does not fit.</returns>
@@ -21,8 +18,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         // It is committed only when there is no problem. Until then nobody sees what was changed, and otherwise nobody ever does.
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
-        // Of two servers that start at once, the second waits here and then finds everything done.
-        await RunAsync($"SELECT pg_advisory_xact_lock({Starting})", cancel);
+        await RunAsync(Database.OneAtATime, cancel);
         await RunAsync($"CREATE SCHEMA IF NOT EXISTS {sql.Schema}", cancel);
         var there = await ReadColumnsAsync(cancel);
         var rules = await ReadRulesAsync(cancel);
