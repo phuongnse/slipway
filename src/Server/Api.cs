@@ -26,7 +26,7 @@ internal static class Api
         var api = app.MapGroup($"/api/{application}").RequireAuthorization();
         api.MapGet("/sites/{site}", Results<Ok<SiteView>, NotFound> (string site, [FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
             application.Sites.TryGetValue(site, out var found)
-                ? TypedResults.Ok(SiteView.Of(application, found, SignIn.PersonOf(person).Roles, LanguageOf(request, application)))
+                ? TypedResults.Ok(SiteView.Of(application, found, SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application.Languages, application.Languages[0])))
                 : TypedResults.NotFound());
         api.MapRecords();
     }
@@ -56,11 +56,4 @@ internal static class Api
         var described = await app.Services.GetRequiredKeyedService<IOpenApiDocumentProvider>("v1").GetOpenApiDocumentAsync();
         return await described.SerializeAsJsonAsync(OpenApiSpecVersion.OpenApi3_1);
     }
-
-    /// <summary>The first language of the browser that the application has, or else its own first.</summary>
-    private static string LanguageOf(HttpRequest request, Application application) =>
-        request.GetTypedHeaders().AcceptLanguage
-            .OrderByDescending(wanted => wanted.Quality ?? 1)
-            .Select(wanted => wanted.Value.ToString().Split('-')[0].ToLowerInvariant())
-            .FirstOrDefault(application.Languages.Contains) ?? application.Languages[0];
 }
