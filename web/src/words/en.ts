@@ -1,0 +1,53 @@
+import type { Reason } from '../api'
+import type { FieldProblemCode, FieldView } from '../server'
+
+/** What Slipway itself says. What an application says stands in its own files. */
+export interface Words {
+  signOut: string
+  menu: string
+  nothingForYou: string
+  noPage: string
+  toFirstPage: string
+  again: string
+  create: string
+  update: string
+  save: string
+  cancel: string
+  saved: string
+  youEntered: (value: string) => string
+  range: (from: number, to: number, total: number) => string
+  wrong: Record<FieldProblemCode, (field: FieldView) => string>
+  failed: Record<Reason, string>
+}
+
+export const en: Words = {
+  signOut: 'Sign out',
+  menu: 'Menu',
+  nothingForYou: 'There is nothing for you here yet. Ask whoever looks after Slipway to give you a role.',
+  noPage: 'There is no such page, or it is not for you.',
+  toFirstPage: 'Go to the first page',
+  again: 'Try again',
+  create: 'Add',
+  update: 'Change',
+  save: 'Save',
+  cancel: 'Cancel',
+  saved: 'Saved',
+  youEntered: (value) => (value ? `You entered: ${value}` : 'You left this empty.'),
+  range: (from, to, total) => `${from}–${to} of ${total}`,
+  wrong: {
+    unknown: () => 'This is no longer asked for. Load the page again.',
+    missing: () => 'Enter something here.',
+    notText: () => 'This has characters that cannot be kept.',
+    tooLong: ({ maxLength }) => `Enter at most ${maxLength} characters.`,
+    taken: () => 'This is taken already.',
+  },
+  failed: {
+    notAllowed: 'You may not do this.',
+    notFound: 'This is no longer there.',
+    changed: 'Somebody else changed this in the meantime. You now see what they saved. Look it over and save again.',
+    values: 'Something here is not right yet.',
+    signedOut: 'You are signed out. Sign in again in a new tab, then come back here and save again.',
+    noAnswer: 'The server does not answer. Check your connection and try again.',
+    other: 'Something went wrong. Try again.',
+  },
+}

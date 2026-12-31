@@ -44,6 +44,7 @@ public sealed class RecordsTests : IAsyncLifetime
 
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_writer, "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync([], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.FindAsync(_writer, "company", Guid.NewGuid(), Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(["stranger"], "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_reader, "product", cancel: Cancel));
 
@@ -144,12 +145,26 @@ public sealed class RecordsTests : IAsyncLifetime
     {
         await Postgres.RunAsync(_database, $"INSERT INTO {Companies.Table("company")} (_id, _version, code, name) SELECT gen_random_uuid(), 1, 'C' || lpad(n::text, 3, '0'), 'Name' FROM generate_series(60, 1, -1) n");
 
-        var first = await _records.ListAsync(_reader, "company", 0, Cancel);
-        var second = await _records.ListAsync(_reader, "company", 1, Cancel);
+        var first = await _records.ListAsync(_reader, "company", page: 0, cancel: Cancel);
+        var second = await _records.ListAsync(_reader, "company", page: 1, cancel: Cancel);
 
         Assert.Equal((60, 60), (first.Total, second.Total));
         Assert.Equal(Enumerable.Range(1, 60).Select(number => $"C{number:000}"), first.Records.Concat(second.Records).Select(record => record.Values["code"]));
         Assert.Equal(Records.PageSize, first.Records.Count);
+    }
+
+    [Theory]
+    [InlineData(false, "B2 C3 A1")]
+    [InlineData(true, "C3 B2 A1")]
+    public async Task Records_without_a_value_come_last_in_both_directions(bool descending, string expected)
+    {
+        await CreateAsync("A1", "Zero");
+        await _records.CreateAsync(_writer, "company", Companies.Entered(("code", "B2"), ("name", "First"), ("taxCode", "1")), Cancel);
+        await _records.CreateAsync(_writer, "company", Companies.Entered(("code", "C3"), ("name", "Second"), ("taxCode", "2")), Cancel);
+
+        var page = await _records.ListAsync(_reader, "company", new RecordOrder("taxCode", descending), cancel: Cancel);
+
+        Assert.Equal(expected, string.Join(' ', page.Records.Select(record => record.Values["code"])));
     }
 
     private Task<RecordVersion> CreateAsync(string code, string name) => _records.CreateAsync(_writer, "company", Companies.Entered(("code", code), ("name", name)), Cancel);

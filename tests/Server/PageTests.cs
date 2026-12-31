@@ -38,7 +38,7 @@ public sealed partial class PageTests : IAsyncLifetime
     {
         using var answer = await _officer.Http.GetAsync("/", TestContext.Current.CancellationToken);
 
-        Assert.True(answer.Headers.CacheControl?.NoCache);
+        Assert.True(answer.Headers.CacheControl?.NoStore);
     }
 
     [Fact]

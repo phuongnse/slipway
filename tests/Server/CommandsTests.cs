@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace Slipway.Tests.Server;
 
 public sealed class CommandsTests : IAsyncLifetime
@@ -67,6 +69,16 @@ public sealed class CommandsTests : IAsyncLifetime
         Assert.Equal(1, code);
         Assert.Contains("--application", errors, StringComparison.Ordinal);
         Assert.Contains("--database", errors, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task What_the_browser_can_ask_for_is_described_without_an_installation()
+    {
+        var (code, output, _) = await Installation.RunAsync("describe");
+
+        Assert.Equal(0, code);
+        using var described = JsonDocument.Parse(output);
+        Assert.True(described.RootElement.GetProperty("components").GetProperty("schemas").TryGetProperty("SiteView", out _));
     }
 
     /// <summary>As if people with these names had signed in.</summary>

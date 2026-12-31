@@ -1,0 +1,62 @@
+import type { FieldProblem, Listed, ListedRecord, RecordVersion, Refusal, Refused, SiteView } from './server'
+
+export type Values = ListedRecord['values']
+export type Order = { sort: string; descending: boolean }
+
+/** Why something was not done: what the server said, or why it said nothing. */
+export type Reason = Refusal | 'signedOut' | 'noAnswer' | 'other'
+
+export class Failed extends Error {
+  readonly reason: Reason
+  readonly problems: FieldProblem[]
+
+  constructor(reason: Reason, problems: FieldProblem[] = []) {
+    super(reason)
+    this.reason = reason
+    this.problems = problems
+  }
+}
+
+export const failed = (thrown: unknown) => (thrown instanceof Failed ? thrown : new Failed('other'))
+
+async function ask<T>(method: string, address: string, body?: object): Promise<T> {
+  let answer: Response
+  try {
+    answer = await fetch(address, {
+      method,
+      headers: body && { 'Content-Type': 'application/json' },
+      body: body && JSON.stringify(body),
+    })
+  } catch {
+    throw new Failed('noAnswer')
+  }
+
+  if (answer.status === 401) {
+    throw new Failed('signedOut')
+  }
+
+  const said = (await answer.json().catch(() => undefined)) as unknown
+  if (answer.ok) {
+    return said as T
+  }
+
+  const refused = said as Refused | undefined
+  throw refused?.refusal ? new Failed(refused.refusal, refused.problems) : new Failed('other')
+}
+
+export const loadSite = (application: string, site: string) => ask<SiteView>('GET', `/api/${application}/sites/${site}`)
+
+/** The records of one entity. */
+export function recordsOf(application: string, entity: string) {
+  const address = `/api/${application}/records/${entity}`
+  return {
+    list: ({ sort, descending }: Order, page: number) =>
+      ask<Listed>('GET', `${address}?${new URLSearchParams({ sort, descending: `${descending}`, page: `${page}` })}`),
+    find: (id: string) => ask<ListedRecord>('GET', `${address}/${id}`),
+    create: (values: Values) => ask<RecordVersion>('POST', address, { values }),
+    update: ({ id, version }: RecordVersion, values: Values) =>
+      ask<RecordVersion>('PATCH', `${address}/${id}`, { version, values }),
+  }
+}
+
+export type Records = ReturnType<typeof recordsOf>

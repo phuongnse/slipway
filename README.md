@@ -4,14 +4,14 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it reads an application, checks it, and makes the tables for its records. People sign in and reach the records that their roles allow, but not on screen yet: there is only a page with Slipway's own name. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: a list of companies. People sign in, look at the list, and add or change a company if their role allows it. The rest of what you read above is where it is going.
 
 ## Try it
 
 You need three things:
 
 - **The .NET SDK 10.0.4xx**, the newest one, since each brings repairs for .NET itself. Pick it from the [list of downloads](https://dotnet.microsoft.com/download/dotnet/10.0).
-- **[Node.js](https://nodejs.org)** 22.12 or newer.
+- **[Node.js](https://nodejs.org)** 22.19 or newer.
 - **[Docker](https://docs.docker.com/get-docker)**, which runs the database and [Keycloak](https://www.keycloak.org), where people sign in.
 
 ```sh
@@ -28,9 +28,11 @@ Slipway knows you now, but you may not do anything yet. Give yourself a role, in
 dotnet run --project src/Server -- give programme-keeper programme-keeper
 ```
 
-The first word is the role and the second the person. http://localhost:5080/api/trade-permits/records/company now shows the companies: none so far. `take` takes the role away again, and `people` lists everybody with their roles.
+The first word is the role and the second the person. Load the page again, and you can add your first company. `take` takes the role away again, and `people` lists everybody with their roles.
 
 The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way: that role may only look.
+
+The page speaks Vietnamese or English, as your browser asks.
 
 When you are done, `docker compose down` stops both and keeps the records, the people and their roles. With `--volumes` they are deleted too.
 

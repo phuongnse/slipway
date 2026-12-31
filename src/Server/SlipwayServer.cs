@@ -1,5 +1,4 @@
-using System.Text.Json;
-using System.Text.Json.Serialization;
+using Microsoft.Extensions.FileProviders;
 using Slipway.Model;
 using Slipway.Server.Data;
 
@@ -31,38 +30,24 @@ public static class SlipwayServer
             throw;
         }
 
+        builder.Services.AddSingleton(application);
         builder.Services.AddSingleton(database.PeopleOf(application));
         builder.Services.AddSingleton(_ => database);
         builder.Services.AddSignIn(signIn);
         builder.Services.AddAuthorization();
-        builder.Services.ConfigureHttpJsonOptions(options =>
-        {
-            options.SerializerOptions.Converters.Add(new JsonStringEnumConverter(JsonNamingPolicy.CamelCase));
-            // What a type says has to be there is refused when it is not, instead of being null.
-            options.SerializerOptions.RespectNullableAnnotations = true;
-            options.SerializerOptions.RespectRequiredConstructorParameters = true;
-        });
+        builder.Services.AddApi();
 
         var app = builder.Build();
         // The services close only what they have handed out, so the database is asked for here.
         app.Services.GetRequiredService<Database>();
-        app.UseStaticFiles();
+        app.UsePolicy(signIn.Address);
+        // Only what the page is made of. The page itself comes from the addresses below, which ask who somebody is.
+        app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(Path.Combine(app.Environment.WebRootPath, "assets")), RequestPath = "/assets" });
         app.UseAuthentication();
         app.UseAuthorization();
-        app.MapGet("/", async (HttpContext context) =>
-        {
-            if (context.User.Identity?.IsAuthenticated != true)
-            {
-                await SignIn.EnterAsync(context);
-                return;
-            }
-
-            // The names of the other files change with their content, so only this one must be asked for each time.
-            context.Response.Headers.CacheControl = "no-cache";
-            await Results.File(Path.Combine(app.Environment.WebRootPath, "index.html"), "text/html").ExecuteAsync(context);
-        });
+        app.MapScreen(application);
         app.MapPost("/sign-out", SignIn.LeaveAsync);
-        app.MapRecords(application.Name);
+        app.MapApi(application.Name);
         return app;
     }
 }

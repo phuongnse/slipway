@@ -7,32 +7,35 @@ using Slipway.Server;
 
 namespace Slipway.Tests.Server;
 
-/// <summary>A Slipway that runs the sample with a database of its own, as somebody starts it.</summary>
+/// <summary>A Slipway that runs the sample, or one that differs from it in some files, with a database of its own, as somebody starts it.</summary>
 internal sealed class Installation : IAsyncDisposable
 {
     private static readonly string _sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
 
     private readonly WebApplication _app;
     private readonly string _database;
+    private readonly string _application;
 
-    private Installation(WebApplication app, string database)
+    private Installation(WebApplication app, string database, string application)
     {
         _app = app;
         _database = database;
+        _application = application;
     }
 
     public Uri Address => new(_app.Urls.Single());
 
-    public static string[] Settings(string database, string signIn) =>
-        ["--urls", "http://127.0.0.1:0", "--application", _sample, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying"];
+    public static string[] Settings(string database, string signIn, string? application = null) =>
+        ["--urls", "http://127.0.0.1:0", "--application", application ?? _sample, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying"];
 
-    public static async Task<Installation> StartAsync(string? signIn = null)
+    public static async Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes)
     {
+        var application = changes.Length == 0 ? _sample : CopySample(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
-        var app = await SlipwayServer.BuildAsync(Settings(database, keycloak));
+        var app = await SlipwayServer.BuildAsync(Settings(database, keycloak, application));
         await app.StartAsync(TestContext.Current.CancellationToken);
-        return new Installation(app, database);
+        return new Installation(app, database, application);
     }
 
     /// <returns>A browser in which somebody has signed in who has these roles, and no others.</returns>
@@ -40,7 +43,7 @@ internal sealed class Installation : IAsyncDisposable
     {
         var browser = new Browser(Address);
         using var page = await browser.SignInAsync(account);
-        Assert.Equal(new Uri(Address, "/"), page.RequestMessage!.RequestUri);
+        Assert.Equal(Address.Authority, page.RequestMessage!.RequestUri!.Authority);
         foreach (var role in roles)
         {
             Assert.Equal(0, (await CommandAsync("give", role, account)).Code);
@@ -74,7 +77,7 @@ internal sealed class Installation : IAsyncDisposable
 
     /// <summary>Runs a command as whoever looks after the installation does, while Slipway serves.</summary>
     public Task<(int Code, string Output, string Errors)> CommandAsync(params string[] words) =>
-        RunAsync([.. words, "--application", _sample, "--database", _database]);
+        RunAsync([.. words, "--application", _application, "--database", _database]);
 
     /// <summary>Runs the program itself until it ends.</summary>
     public static async Task<(int Code, string Output, string Errors)> RunAsync(params string[] args)
@@ -94,7 +97,32 @@ internal sealed class Installation : IAsyncDisposable
         }
     }
 
-    public ValueTask DisposeAsync() => _app.DisposeAsync();
+    public async ValueTask DisposeAsync()
+    {
+        await _app.DisposeAsync();
+        if (_application != _sample)
+        {
+            Directory.Delete(_application, recursive: true);
+        }
+    }
+
+    private static string CopySample((string File, string Content)[] changes)
+    {
+        var copy = Directory.CreateTempSubdirectory("slipway-").FullName;
+        foreach (var file in Directory.EnumerateFiles(_sample, "*", SearchOption.AllDirectories))
+        {
+            var to = Path.Combine(copy, Path.GetRelativePath(_sample, file));
+            Directory.CreateDirectory(Path.GetDirectoryName(to)!);
+            File.Copy(file, to);
+        }
+
+        foreach (var (file, content) in changes)
+        {
+            File.WriteAllText(Path.Combine(copy, file), content);
+        }
+
+        return copy;
+    }
 
     private sealed class LaterClock(TimeSpan by) : TimeProvider
     {

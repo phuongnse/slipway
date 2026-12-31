@@ -1,31 +1,49 @@
 using System.Security.Claims;
+using Microsoft.AspNetCore.Http.HttpResults;
+using Microsoft.AspNetCore.Mvc;
 using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
-/// <summary>The addresses at which the records of an application are listed, added and changed, for whoever is signed in.</summary>
+/// <summary>The addresses at which the records of an application are listed, added and changed.</summary>
 internal static class RecordsApi
 {
-    public static void MapRecords(this IEndpointRouteBuilder app, string application)
+    public static void MapRecords(this IEndpointRouteBuilder api)
     {
-        var records = app.MapGroup($"/api/{application}/records/{{entity}}").RequireAuthorization().AddEndpointFilter(TellRefusalAsync);
-        records.MapGet("", async (string entity, Records from, ClaimsPrincipal person, CancellationToken cancel, int page = 0) =>
+        var records = api.MapGroup("/records/{entity}").AddEndpointFilter(TellRefusalAsync);
+        foreach (var status in _statuses.Values)
+        {
+            records.WithMetadata(new ProducesResponseTypeMetadata(status, typeof(Refused), ["application/json"]));
+        }
+
+        records.MapGet("", async Task<Results<Ok<Listed>, BadRequest>> (
+            string entity, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel, string? sort = null, bool descending = false, int page = 0) =>
         {
             if (page < 0)
             {
-                return Results.BadRequest();
+                return TypedResults.BadRequest();
             }
 
-            var (found, total) = await from.ListAsync(SignIn.RolesOf(person), entity, page, cancel);
-            return Results.Ok(new Listed([.. found.Select(record => new ListedRecord(record.Version.Id, record.Version.Version, record.Values))], total));
+            var (found, total) = await from.ListAsync(SignIn.RolesOf(person), entity, new RecordOrder(sort, descending), page, cancel);
+            return TypedResults.Ok(new Listed([.. found.Select(ListedRecord.Of)], total, Records.PageSize));
         });
+        records.MapGet("/{id:guid}", async (string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel) =>
+            TypedResults.Ok(ListedRecord.Of(await from.FindAsync(SignIn.RolesOf(person), entity, id, cancel))));
 
         // Both take JSON only. A form of another site cannot send that, and a browser asks before a script of one may.
-        records.MapPost("", async (string entity, Added added, Records to, ClaimsPrincipal person, CancellationToken cancel) =>
-            Results.Json(await to.CreateAsync(SignIn.RolesOf(person), entity, added.Values, cancel), statusCode: StatusCodes.Status201Created));
-        records.MapPatch("/{id:guid}", async (string entity, Guid id, Changed changed, Records to, ClaimsPrincipal person, CancellationToken cancel) =>
-            Results.Ok(await to.UpdateAsync(SignIn.RolesOf(person), entity, new RecordVersion(id, changed.Version), changed.Values, cancel)));
+        records.MapPost("", async (string entity, Added added, [FromServices] Records to, ClaimsPrincipal person, CancellationToken cancel) =>
+            TypedResults.Created((string?)null, await to.CreateAsync(SignIn.RolesOf(person), entity, added.Values, cancel)));
+        records.MapPatch("/{id:guid}", async (string entity, Guid id, Changed changed, [FromServices] Records to, ClaimsPrincipal person, CancellationToken cancel) =>
+            TypedResults.Ok(await to.UpdateAsync(SignIn.RolesOf(person), entity, new RecordVersion(id, changed.Version), changed.Values, cancel)));
     }
+
+    private static readonly Dictionary<Refusal, int> _statuses = new()
+    {
+        [Refusal.NotAllowed] = StatusCodes.Status403Forbidden,
+        [Refusal.NotFound] = StatusCodes.Status404NotFound,
+        [Refusal.Changed] = StatusCodes.Status409Conflict,
+        [Refusal.Values] = StatusCodes.Status422UnprocessableEntity,
+    };
 
     private static async ValueTask<object?> TellRefusalAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
@@ -35,26 +53,24 @@ internal static class RecordsApi
         }
         catch (RefusedRecordException refused)
         {
-            return Results.Json(new Refused(refused.Refusal, refused.Problems), statusCode: refused.Refusal switch
-            {
-                Refusal.NotAllowed => StatusCodes.Status403Forbidden,
-                Refusal.NotFound => StatusCodes.Status404NotFound,
-                Refusal.Changed => StatusCodes.Status409Conflict,
-                Refusal.Values => StatusCodes.Status422UnprocessableEntity,
-                _ => throw new InvalidOperationException($"No status stands for {refused.Refusal}."),
-            });
+            return TypedResults.Json(new Refused(refused.Refusal, refused.Problems), statusCode: _statuses[refused.Refusal]);
         }
     }
-
-    private sealed record Listed(IReadOnlyList<ListedRecord> Records, long Total);
-
-    private sealed record ListedRecord(Guid Id, long Version, IReadOnlyDictionary<string, string?> Values);
-
-    private sealed record Added(IReadOnlyDictionary<string, string?> Values);
-
-    /// <param name="Version">The version that the person saw.</param>
-    /// <param name="Values">Only the fields that are to change.</param>
-    private sealed record Changed(long Version, IReadOnlyDictionary<string, string?> Values);
-
-    private sealed record Refused(Refusal Refusal, IReadOnlyList<FieldProblem> Problems);
 }
+
+/// <param name="Total">How many there are on all pages.</param>
+/// <param name="PageSize">How many there are on a page that is full.</param>
+internal sealed record Listed(IReadOnlyList<ListedRecord> Records, long Total, int PageSize);
+
+internal sealed record ListedRecord(Guid Id, long Version, IReadOnlyDictionary<string, string?> Values)
+{
+    public static ListedRecord Of(Record record) => new(record.Version.Id, record.Version.Version, record.Values);
+}
+
+internal sealed record Added(IReadOnlyDictionary<string, string?> Values);
+
+/// <param name="Version">The version that the person saw.</param>
+/// <param name="Values">Only the fields that are to change.</param>
+internal sealed record Changed(long Version, IReadOnlyDictionary<string, string?> Values);
+
+internal sealed record Refused(Refusal Refusal, IReadOnlyList<FieldProblem> Problems);

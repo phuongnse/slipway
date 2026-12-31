@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -18,6 +19,9 @@ public static partial class ApplicationFolder
 
     // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
     private const int LongestUnique = 500;
+
+    // What WCAG 2 asks for normal text at level AA.
+    private const double LeastContrast = 4.5;
 
     // PostgreSQL gives every table columns of its own with these names, and takes no second one.
     private static readonly string[] _namesOfPostgres = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
@@ -50,6 +54,7 @@ public static partial class ApplicationFolder
         // Empty as long as the languages themselves are not said well. Labels are not compared with them then.
         private IReadOnlyList<string> _languages = [];
         private HashSet<string> _entities = [];
+        private HashSet<string> _pages = [];
 
         public List<Problem> Problems { get; } = [];
 
@@ -67,12 +72,13 @@ public static partial class ApplicationFolder
             var doubtful = Problems.Any(problem => $"{problem.Place}/".StartsWith("/languages/", StringComparison.Ordinal));
             _languages = doubtful ? [] : languages;
             // From the names of the files, so that a mistake inside one gives no second problem where it is named.
-            _entities = [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == "entities/").Select(match => match.Groups["name"].Value)];
-            var application = new Application(name, _languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role));
+            _entities = NamesIn("entities/");
+            _pages = NamesIn("pages/");
+            var application = new Application(name, _languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
-                    "An application has no such file. Beside application.json it has .json files in entities, pages and roles, with names such as import-permit.json."));
+                    "An application has no such file. Beside application.json it has .json files in entities, pages, roles and sites, with names such as import-permit.json."));
             }
 
             foreach (var file in files.Where(file => FileName().Match(file).Groups["name"].Length > LongestName))
@@ -84,7 +90,10 @@ public static partial class ApplicationFolder
         }
 
         private static bool IsKnown(string file) =>
-            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/";
+            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/" or "sites/";
+
+        private HashSet<string> NamesIn(string within) =>
+            [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == within).Select(match => match.Groups["name"].Value)];
 
         /// <summary>Reads each file of a folder that is JSON.</summary>
         private Dictionary<string, T> Files<T>(string within, Func<JsonPlace, T> read)
@@ -179,6 +188,50 @@ public static partial class ApplicationFolder
             grant.Required("entity", EntityOf, ""),
             grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), [])))), [])));
 
+        private Site Site(JsonPlace file) => file.Object(site => new Site(
+            site.Required("label", Label, _noLabel),
+            site.Required("pages", pages => pages.Set(PageOf), []),
+            site.Required("theme", theme => theme.Object(looks => new Theme(looks.Required("color", Color, ""))), new Theme(""))));
+
+        private string PageOf(JsonPlace place)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && !_pages.Contains(name))
+            {
+                place.Say(ProblemCode.Unknown, $"There is no page \"{name}\". It would be the file pages/{name}.json.");
+            }
+
+            return name;
+        }
+
+        private static string Color(JsonPlace place)
+        {
+            var color = place.Text();
+            if (color.Length > 0 && !ColorCode().IsMatch(color))
+            {
+                place.Say(ProblemCode.Value, "A color is written as # and six digits from 0 to f, such as #453b8f.");
+            }
+            else if (color.Length > 0 && ContrastWithWhite(color) < LeastContrast)
+            {
+                place.Say(ProblemCode.Value, $"White text on {color} is hard to read. Take a darker color.");
+            }
+
+            return color;
+        }
+
+        /// <summary>How well white and a color can be read on each other, from 1 to 21, as WCAG 2 measures it.</summary>
+        private static double ContrastWithWhite(string color)
+        {
+            var light = (0.2126 * Part(1)) + (0.7152 * Part(3)) + (0.0722 * Part(5));
+            return 1.05 / (light + 0.05);
+
+            double Part(int start)
+            {
+                var part = int.Parse(color.AsSpan(start, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture) / 255.0;
+                return part <= 0.04045 ? part / 12.92 : Math.Pow((part + 0.055) / 1.055, 2.4);
+            }
+        }
+
         private string EntityOf(JsonPlace place)
         {
             var name = place.Text();
@@ -226,6 +279,9 @@ public static partial class ApplicationFolder
 
     [GeneratedRegex(@"^[a-z][a-zA-Z0-9]*\z")]
     private static partial Regex FieldName();
+
+    [GeneratedRegex(@"^#[0-9a-fA-F]{6}\z")]
+    private static partial Regex ColorCode();
 
     [GeneratedRegex(@"^[a-z]{2}\z")]
     private static partial Regex LanguageCode();
