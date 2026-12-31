@@ -35,10 +35,26 @@ public sealed class RecordsApiTests : IAsyncLifetime
 
         (status, var changed) = await SendAsync(HttpMethod.Patch, $"{Companies}/{id}", """{ "version": 1, "values": { "name": "Second" } }""");
         Assert.Equal((HttpStatusCode.OK, 2), (status, changed.GetProperty("version").GetInt32()));
+        Assert.Equal($$$"""{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"}}""", await _keeper.Http.GetStringAsync($"{Companies}/{id}", Cancel));
 
         var listed = await _keeper.Http.GetStringAsync(Companies, Cancel);
-        Assert.Equal($$$"""{"records":[{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"}}],"total":1}""", listed);
-        Assert.Equal("""{"records":[],"total":1}""", await _keeper.Http.GetStringAsync($"{Companies}?page=1", Cancel));
+        Assert.Equal($$$"""{"records":[{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"}}],"total":1,"pageSize":50}""", listed);
+        Assert.Equal("""{"records":[],"total":1,"pageSize":50}""", await _keeper.Http.GetStringAsync($"{Companies}?page=1", Cancel));
+    }
+
+    [Theory]
+    [InlineData("", "A1 B2")]
+    [InlineData("?descending=true", "B2 A1")]
+    [InlineData("?sort=name", "B2 A1")]
+    [InlineData("?sort=name&descending=true", "A1 B2")]
+    public async Task Companies_are_listed_in_the_order_that_is_asked_for(string order, string expected)
+    {
+        await SendAsync(HttpMethod.Post, Companies, """{ "values": { "code": "B2", "name": "First" } }""");
+        await SendAsync(HttpMethod.Post, Companies, """{ "values": { "code": "A1", "name": "Second" } }""");
+
+        var listed = await _keeper.Http.GetFromJsonAsync<JsonElement>($"{Companies}{order}", Cancel);
+
+        Assert.Equal(expected, string.Join(' ', listed.GetProperty("records").EnumerateArray().Select(record => record.GetProperty("values").GetProperty("code"))));
     }
 
     [Fact]
@@ -98,6 +114,9 @@ public sealed class RecordsApiTests : IAsyncLifetime
     [InlineData("/api/other/records/company", HttpStatusCode.NotFound)]
     [InlineData("/api/trade-permits/records/product", HttpStatusCode.Forbidden)]
     [InlineData("/api/trade-permits/records/company?page=-1", HttpStatusCode.BadRequest)]
+    [InlineData("/api/trade-permits/records/company?sort=colour", HttpStatusCode.UnprocessableEntity)]
+    [InlineData("/api/trade-permits/records/company/00000000-0000-0000-0000-000000000000", HttpStatusCode.NotFound)]
+    [InlineData("/api/trade-permits/sites/shop", HttpStatusCode.NotFound)]
     public async Task An_address_with_a_mistake_gives_nothing(string address, HttpStatusCode expected)
     {
         using var answer = await _keeper.Http.GetAsync(address, Cancel);

@@ -26,18 +26,19 @@ public sealed class Records
         _unique = unique;
     }
 
-    /// <param name="page">Which page, from 0. The records are in the order of their first field, as the first language of the application has it.</param>
-    /// <exception cref="RefusedRecordException">No role allows it.</exception>
-    public async Task<RecordPage> ListAsync(IReadOnlyCollection<string> roles, string entity, int page = 0, CancellationToken cancel = default)
+    /// <param name="page">Which page, from 0.</param>
+    /// <exception cref="RefusedRecordException">No role allows it, or there is no such field to sort by.</exception>
+    public async Task<RecordPage> ListAsync(IReadOnlyCollection<string> roles, string entity, RecordOrder order = default, int page = 0, CancellationToken cancel = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
         var fields = Allowed(roles, RecordAction.Read, entity).Fields;
-        var columns = string.Join(", ", fields.Select(field => Sql.Column(field.Name)));
+        var by = order.By is null ? fields[0] : fields.FirstOrDefault(field => field.Name == order.By)
+            ?? throw new RefusedRecordException(Refusal.Values, [new FieldProblem(order.By, FieldProblemCode.Unknown)]);
         await using var command = _source.CreateCommand(
             $"""
             SELECT count(*) FROM {_sql.Table(entity)};
-            SELECT {Sql.Id}, {Sql.Version}, {columns} FROM {_sql.Table(entity)}
-            ORDER BY {Sql.Column(fields[0].Name)} COLLATE "{_order}", {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
+            SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)}
+            ORDER BY {Sql.Column(by.Name)} COLLATE "{_order}" {(order.Descending ? "DESC" : "ASC")} NULLS LAST, {Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         await reader.ReadAsync(cancel);
@@ -46,16 +47,19 @@ public sealed class Records
         var records = new List<Record>();
         while (await reader.ReadAsync(cancel))
         {
-            var values = new Dictionary<string, string?>();
-            foreach (var (index, field) in fields.Index())
-            {
-                values[field.Name] = await reader.IsDBNullAsync(index + 2, cancel) ? null : reader.GetString(index + 2);
-            }
-
-            records.Add(new Record(new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)), values));
+            records.Add(await ReadAsync(reader, fields, cancel));
         }
 
         return new RecordPage(records, total);
+    }
+
+    /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
+    public async Task<Record> FindAsync(IReadOnlyCollection<string> roles, string entity, Guid id, CancellationToken cancel = default)
+    {
+        var fields = Allowed(roles, RecordAction.Read, entity).Fields;
+        await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1", [id]);
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        return await reader.ReadAsync(cancel) ? await ReadAsync(reader, fields, cancel) : throw new RefusedRecordException(Refusal.NotFound, []);
     }
 
     /// <exception cref="RefusedRecordException">No role allows it, or some values are wrong.</exception>
@@ -86,6 +90,21 @@ public sealed class Records
         }
 
         return seen with { Version = seen.Version + 1 };
+    }
+
+    private static string ColumnsOf(IReadOnlyList<Field> fields) =>
+        string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Version).Prepend(Sql.Id));
+
+    /// <summary>Reads the columns that <see cref="ColumnsOf"/> names.</summary>
+    private static async Task<Record> ReadAsync(NpgsqlDataReader reader, IReadOnlyList<Field> fields, CancellationToken cancel)
+    {
+        var values = new Dictionary<string, string?>();
+        foreach (var (index, field) in fields.Index())
+        {
+            values[field.Name] = await reader.IsDBNullAsync(index + 2, cancel) ? null : reader.GetString(index + 2);
+        }
+
+        return new Record(new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)), values);
     }
 
     private Entity Allowed(IReadOnlyCollection<string> roles, RecordAction action, string entity) =>
@@ -139,6 +158,10 @@ public sealed record RecordVersion(Guid Id, long Version);
 
 /// <param name="Values">The value of each field, or null when it has none.</param>
 public sealed record Record(RecordVersion Version, IReadOnlyDictionary<string, string?> Values);
+
+/// <summary>In which order records are listed, as the first language of the application has it. Records without a value come last.</summary>
+/// <param name="By">A field, or nothing for the first one.</param>
+public readonly record struct RecordOrder(string? By, bool Descending);
 
 /// <param name="Total">How many records there are on all pages.</param>
 public sealed record RecordPage(IReadOnlyList<Record> Records, long Total);

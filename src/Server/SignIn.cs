@@ -1,4 +1,3 @@
-using System.Net.Mime;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -53,13 +52,14 @@ internal static partial class SignIn
                 options.Events.OnRemoteFailure = context =>
                 {
                     context.HandleResponse();
-                    return SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, "Signing in did not work.");
+                    // It goes nowhere by itself, or a sign-in that fails would go round in circles.
+                    return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, "Signing in did not work.", "Try again");
                 };
             });
 
-    /// <summary>Leads the browser to the sign-in, and from there back to the page.</summary>
-    public static Task EnterAsync(HttpContext context) =>
-        GoAsync(context, () => context.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" }));
+    /// <summary>Leads the browser to the sign-in, and from there back to an address of Slipway.</summary>
+    public static Task EnterAsync(HttpContext context, string back) =>
+        GoAsync(context, () => context.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = back }));
 
     /// <summary>
     /// Ends the session here, so that a copy of the cookie is worth nothing either, and then where people sign in, or the
@@ -119,16 +119,8 @@ internal static partial class SignIn
         {
             // Its description could not be read, so there is no address to go to.
             CannotBeReached(context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn)), problem);
-            await SayAsync(context, StatusCodes.Status503ServiceUnavailable, "The sign-in cannot be reached.");
+            await Screen.SayAsync(context, StatusCodes.Status503ServiceUnavailable, "The sign-in cannot be reached.", "Try again");
         }
-    }
-
-    /// <summary>A page that goes nowhere by itself, so that a sign-in that fails does not go round in circles.</summary>
-    private static Task SayAsync(HttpContext context, int status, string what)
-    {
-        context.Response.StatusCode = status;
-        context.Response.ContentType = $"{MediaTypeNames.Text.Html}; charset=utf-8";
-        return context.Response.WriteAsync($"""<!doctype html><html lang="en"><title>Slipway</title><h1>{what}</h1><p><a href="/">Try again</a></p></html>""", context.RequestAborted);
     }
 
     [LoggerMessage(Level = LogLevel.Error, Message = "The sign-in cannot be reached.")]

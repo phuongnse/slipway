@@ -8,6 +8,7 @@ public sealed class ApplicationFolderTests : IDisposable
     private const string Company = "entities/company.json";
     private const string Companies = "pages/companies.json";
     private const string Officer = "roles/officer.json";
+    private const string Office = "sites/office.json";
     private const string Label = """ "label": { "vi": "Tên", "en": "Name" } """;
 
     private static readonly Dictionary<string, string> _files = new()
@@ -16,6 +17,7 @@ public sealed class ApplicationFolderTests : IDisposable
         [Company] = Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""),
         [Companies] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""",
         [Officer] = """{ "records": [{ "entity": "company", "may": ["read"] }] }""",
+        [Office] = Site("[\"companies\"]", "#453b8f"),
     };
 
     private readonly string _folder = Directory.CreateTempSubdirectory("slipway-").FullName;
@@ -63,6 +65,13 @@ public sealed class ApplicationFolderTests : IDisposable
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true }"""), ProblemCode.Value, "/fields/0" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "unique": true, "maxLength": 501 }"""), ProblemCode.Value, "/fields/0" },
         { $"entities/{new string('a', 41)}.json", Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""), ProblemCode.Value, "" },
+        { Office, Site("[]", "#453b8f"), ProblemCode.Value, "/pages" },
+        { Office, Site("[\"products\"]", "#453b8f"), ProblemCode.Unknown, "/pages/0" },
+        { Office, Site("[\"companies\", \"companies\"]", "#453b8f"), ProblemCode.Twice, "/pages/1" },
+        { Office, Site("[\"companies\"]", "purple"), ProblemCode.Value, "/theme/color" },
+        // White on it has a contrast of 4.48, and 4.54 on the next darker gray.
+        { Office, Site("[\"companies\"]", "#777777"), ProblemCode.Value, "/theme/color" },
+        { Office, $$"""{ {{Label}}, "pages": ["companies"] }""", ProblemCode.Missing, "" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },
         { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
@@ -88,6 +97,9 @@ public sealed class ApplicationFolderTests : IDisposable
         var table = Assert.Single(application.Pages["companies"].Content);
         Assert.Equal("company", table.Of);
         Assert.Equal([RecordAction.Create, RecordAction.Update], table.Actions);
+        var office = Assert.Single(application.Sites);
+        Assert.Equal(("office", "Văn phòng", "#453b8f"), (office.Key, office.Value.Label["vi"], office.Value.Theme.Color));
+        Assert.Equal(["companies"], office.Value.Pages);
         Assert.Equal([RecordAction.Read], Assert.Single(application.Roles["officer"].Records).May);
         Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["programme-keeper"].Records).May);
     }
@@ -198,6 +210,8 @@ public sealed class ApplicationFolderTests : IDisposable
     [Fact]
     public void A_folder_that_does_not_exist_is_a_problem() =>
         Assert.Equal(ProblemCode.Missing, Assert.Single(ApplicationFolder.Read(Path.Combine(_folder, "nowhere")).Problems).Code);
+
+    private static string Site(string pages, string color) => $$"""{ {{Label}}, "pages": {{pages}}, "theme": { "color": "{{color}}" } }""";
 
     private static string Entity(string fields) => $$"""{ {{Label}}, "fields": [{{fields}}] }""";
 

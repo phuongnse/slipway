@@ -4,7 +4,7 @@ using Slipway.Server.Data;
 namespace Slipway.Server;
 
 /// <summary>
-/// What the program does instead of serving when it is started with words: it says who is known, and gives and takes
+/// What the program does instead of serving when it is started with words. Most are about who is known, and give and take
 /// roles. Whoever has the settings of an installation may do that, so the first person gets a role this way.
 /// </summary>
 internal static class Commands
@@ -14,6 +14,7 @@ internal static class Commands
           people                   lists everybody who has signed in, with their roles
           give <role> <person>     gives somebody a role
           take <role> <person>     takes a role away
+          describe                 writes what the browser can ask for, in OpenAPI
         A person is a name or an id from that list. Somebody has to sign in once before Slipway knows them.
         """;
 
@@ -21,6 +22,12 @@ internal static class Commands
     public static async Task<int> RunAsync(string[] args)
     {
         var words = args.TakeWhile(word => !word.StartsWith('-')).ToArray();
+        if (words is ["describe"])
+        {
+            await Console.Out.WriteLineAsync(await Api.DescribeAsync());
+            return 0;
+        }
+
         if (words is not (["people"] or ["give" or "take", _, _]))
         {
             return await RefuseAsync(Usage);

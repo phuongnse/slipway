@@ -40,7 +40,7 @@ internal sealed class Installation : IAsyncDisposable
     {
         var browser = new Browser(Address);
         using var page = await browser.SignInAsync(account);
-        Assert.Equal(new Uri(Address, "/"), page.RequestMessage!.RequestUri);
+        Assert.Equal(Address.Authority, page.RequestMessage!.RequestUri!.Authority);
         foreach (var role in roles)
         {
             Assert.Equal(0, (await CommandAsync("give", role, account)).Code);

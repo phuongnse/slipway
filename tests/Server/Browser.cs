@@ -14,11 +14,11 @@ internal sealed partial class Browser : IDisposable
 
     public CookieContainer Cookies => _handler.Cookies;
 
-    /// <summary>Opens Slipway and fills in the page of Keycloak, to which that leads.</summary>
+    /// <summary>Opens an address of Slipway and fills in the page of Keycloak, to which that leads.</summary>
     /// <returns>Where that ended, which is Slipway again.</returns>
-    public async Task<HttpResponseMessage> SignInAsync(string account)
+    public async Task<HttpResponseMessage> SignInAsync(string account, string address = "/")
     {
-        using var asked = await Http.GetAsync("/", TestContext.Current.CancellationToken);
+        using var asked = await Http.GetAsync(address, TestContext.Current.CancellationToken);
         var form = FormAction().Match(await asked.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
         Assert.True(form.Success, $"{asked.RequestMessage!.RequestUri} is no page to sign in on.");
         Assert.NotEqual(Http.BaseAddress!.Authority, asked.RequestMessage!.RequestUri!.Authority);

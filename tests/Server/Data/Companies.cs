@@ -23,7 +23,8 @@ internal static class Companies
         {
             ["reader"] = new([new Grant("company", [RecordAction.Read])]),
             ["writer"] = new([new Grant("company", [RecordAction.Create]), new Grant("company", [RecordAction.Update])]),
-        });
+        },
+        new Dictionary<string, Site>());
 
     public static Dictionary<string, string?> Entered(params (string Field, string? Value)[] values) => values.ToDictionary(value => value.Field, value => value.Value);
 }

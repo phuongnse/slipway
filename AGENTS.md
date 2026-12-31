@@ -1,6 +1,6 @@
 # Working on Slipway
 
-[README.md](README.md) says what Slipway is. So far a server reads the folder of an application, makes the tables for its records, and refuses to run when something is wrong. People sign in with OpenID Connect, which says only who they are. Slipway keeps which roles they have in which application, and asks on every request. Records are listed, added and changed over HTTP as the roles allow. The one page knows nothing of the application yet.
+[README.md](README.md) says what Slipway is. So far a server reads the folder of an application, makes the tables for its records, and refuses to run when something is wrong. People sign in with OpenID Connect, which says only who they are. Slipway keeps which roles they have in which application, and asks on every request. Records are listed, added and changed over HTTP as the roles allow. The browser asks what a site shows to this person, and draws just that with Ant Design. The types that it uses are made from the server at each build.
 
 **Slipway is to become a platform for real use:** many applications, many people and many records, over years. What is costly to change later has to hold for that from the start. This is about how something needed is made, not a reason to build more than is needed now.
 
@@ -16,9 +16,11 @@ scripts/test.sh
 
 The name of a test is a sentence with underscores that says what is true: `An_address_that_does_not_exist_is_not_found`.
 
-## Rule
+## Rules
 
 **The browser shows, the server computes and decides.** The browser never works out a value, a right or whether an entry is correct. It asks the server, which cannot trust the browser anyway.
+
+**How the screen looks is told to Ant Design's own theme**, in `web/src/Look.tsx`, and never in styles over the library. Those are why screens come to differ from each other. When the theme cannot do something, ask the owner first.
 
 ## What does what
 
@@ -29,7 +31,7 @@ The name of a test is a sentence with underscores that says what is true: `An_ad
 | What the browser shows | `web/` |
 | The application that proves the platform | `samples/` |
 | What Slipway needs beside itself to try it out | `compose.yaml`, `keycloak/` |
-| Tests of what Slipway does | `tests/Model/`, `tests/Server/`, `tests/Slipway.Tests.csproj` |
+| Tests of what Slipway does | `tests/Model/`, `tests/Server/`, `tests/Screen/`, `tests/Slipway.Tests.csproj` |
 | Tests of what holds for the whole repository | `tests/Rules/` |
 | Build, lint and test | `scripts/` |
 | .NET projects, versions and libraries | `Slipway.slnx`, `global.json`, `Directory.Build.props`, `Directory.Packages.props` |

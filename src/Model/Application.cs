@@ -10,7 +10,8 @@ public sealed record Application(
     IReadOnlyList<string> Languages,
     IReadOnlyDictionary<string, Entity> Entities,
     IReadOnlyDictionary<string, Page> Pages,
-    IReadOnlyDictionary<string, Role> Roles)
+    IReadOnlyDictionary<string, Role> Roles,
+    IReadOnlyDictionary<string, Site> Sites)
 {
     /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
     public bool May(IEnumerable<string> roles, RecordAction action, string entity) =>
@@ -33,6 +34,13 @@ public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyLi
 
 /// <summary>The records of an entity, and what can be done with them there.</summary>
 public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions);
+
+/// <summary>Pages that belong together, in the order of the menu, and how they look. Whoever can use something on one of them can open it.</summary>
+public sealed record Site(IReadOnlyDictionary<string, string> Label, IReadOnlyList<string> Pages, Theme Theme);
+
+/// <summary>How a site looks, in words that hold whatever it is drawn with.</summary>
+/// <param name="Color">The main colour, such as #453b8f. White and it can be read on each other.</param>
+public sealed record Theme(string Color);
 
 /// <summary>What the people with a role may do. What nothing grants is refused.</summary>
 public sealed record Role(IReadOnlyList<Grant> Records);

@@ -44,6 +44,7 @@ public sealed class RecordsTests : IAsyncLifetime
 
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_writer, "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync([], "company", cancel: Cancel));
+        await RefusedAsync(Refusal.NotAllowed, () => _records.FindAsync(_writer, "company", Guid.NewGuid(), Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(["stranger"], "company", cancel: Cancel));
         await RefusedAsync(Refusal.NotAllowed, () => _records.ListAsync(_reader, "product", cancel: Cancel));
 
@@ -144,8 +145,8 @@ public sealed class RecordsTests : IAsyncLifetime
     {
         await Postgres.RunAsync(_database, $"INSERT INTO {Companies.Table("company")} (_id, _version, code, name) SELECT gen_random_uuid(), 1, 'C' || lpad(n::text, 3, '0'), 'Name' FROM generate_series(60, 1, -1) n");
 
-        var first = await _records.ListAsync(_reader, "company", 0, Cancel);
-        var second = await _records.ListAsync(_reader, "company", 1, Cancel);
+        var first = await _records.ListAsync(_reader, "company", page: 0, cancel: Cancel);
+        var second = await _records.ListAsync(_reader, "company", page: 1, cancel: Cancel);
 
         Assert.Equal((60, 60), (first.Total, second.Total));
         Assert.Equal(Enumerable.Range(1, 60).Select(number => $"C{number:000}"), first.Records.Concat(second.Records).Select(record => record.Values["code"]));
