@@ -20,7 +20,7 @@ The name of a test is a sentence with underscores that says what is true: `An_ad
 
 **The browser shows, the server computes and decides.** The browser never works out a value, a right or whether an entry is correct. It asks the server, which cannot trust the browser anyway.
 
-**How the screen looks is told to Ant Design's own theme**, in `web/src/Look.tsx`, and never in styles over the library. Only how things are arranged, such as the space around them, is said where they stand. Those are why screens come to differ from each other. When the theme cannot do something, ask the owner first.
+**How the screen looks is told to Ant Design's own theme**, in `web/src/Look.tsx`, and never in styles over the library. Those are why screens come to differ from each other. Only how things are arranged, such as the space around them, is said where they stand. When the theme cannot do something, ask the owner first.
 
 ## What does what
 
