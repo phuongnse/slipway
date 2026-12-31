@@ -77,6 +77,9 @@ internal sealed class Installation : IAsyncDisposable
 
     public Task RunSqlAsync(string sql) => Postgres.RunAsync(_database, sql);
 
+    /// <returns>The first value of each row, which is a text.</returns>
+    public Task<IReadOnlyList<string>> ReadSqlAsync(string sql) => Postgres.ReadAsync(_database, sql);
+
     /// <summary>Runs a command as whoever looks after the installation does, while Slipway serves.</summary>
     public Task<(int Code, string Output, string Errors)> CommandAsync(params string[] words) =>
         RunAsync([.. words, "--application", _application, "--database", _database]);

@@ -21,12 +21,30 @@ public sealed record Application(
 /// <summary>A kind of record. A label has one text for each language of the application.</summary>
 public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields);
 
-public sealed record Field(string Name, IReadOnlyDictionary<string, string> Label, FieldType Type, bool Required, bool Unique, int? MaxLength);
+/// <param name="MaxLength">How many characters a text may have, or null when that is not limited.</param>
+/// <param name="Min">The smallest whole number that it can be. Only a field for one has this and the next, and it always has both.</param>
+/// <param name="Max">The largest.</param>
+/// <param name="Choices">What can be chosen, in the order in which people see it. Only a field of that type has any.</param>
+public sealed record Field(
+    string Name,
+    IReadOnlyDictionary<string, string> Label,
+    FieldType Type,
+    bool Required,
+    bool Unique,
+    int? MaxLength,
+    long? Min,
+    long? Max,
+    IReadOnlyList<Choice> Choices);
+
+/// <param name="Name">What records keep, for good. People see the label.</param>
+public sealed record Choice(string Name, IReadOnlyDictionary<string, string> Label);
 
 [SuppressMessage("Naming", "CA1720:Identifier contains type name", Justification = "These are the names in the files.")]
 public enum FieldType
 {
     Text,
+    Integer,
+    Choice,
 }
 
 /// <summary>What is on a page, the most important first. It never says where something stands.</summary>

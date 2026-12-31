@@ -14,7 +14,7 @@ public static partial class ApplicationFolder
     private const string NameForm = "[a-z][a-z0-9]*(-[a-z0-9]+)*";
 
     // PostgreSQL cuts a name after 63 bytes without a word, and the longest that Slipway gives there is that of a rule:
-    // a field and " maxLength 2147483647".
+    // a field and " max -9007199254740991".
     private const int LongestName = 40;
 
     // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
@@ -25,6 +25,8 @@ public static partial class ApplicationFolder
 
     // PostgreSQL gives every table columns of its own with these names, and takes no second one.
     private static readonly string[] _namesOfPostgres = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
+
+    private static readonly (string Name, FieldType Type)[] _types = [("text", FieldType.Text), ("integer", FieldType.Integer), ("choice", FieldType.Choice)];
 
     // Strict, or a letter that is broken would be replaced without a word.
     private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
@@ -138,35 +140,84 @@ public static partial class ApplicationFolder
 
         private Field Field(JsonPlace place, HashSet<string> names) => place.Object(properties =>
         {
+            var name = properties.Required("name", name => FieldName(name, names), "");
+            var label = properties.Required("label", Label, _noLabel);
+            var type = properties.Required("type", Type, null);
             var field = new Field(
-                properties.Required("name", name => Named(name, names), ""),
-                properties.Required("label", Label, _noLabel),
-                properties.Required("type", type => type.OneOf(("text", FieldType.Text)), default),
+                name,
+                label,
+                type ?? default,
                 properties.Optional("required", required => required.YesOrNo(), false),
                 properties.Optional("unique", unique => unique.YesOrNo(), false),
-                properties.Optional("maxLength", length => length.Count(), (int?)null));
-            if (field.Unique && field.MaxLength is null or > LongestUnique)
+                Of(FieldType.Text, "maxLength", length => length.Count(), (int?)null, needed: false),
+                Of(FieldType.Integer, "min", min => min.Whole(), null, needed: true),
+                Of(FieldType.Integer, "max", max => max.Whole(), null, needed: true),
+                Of(FieldType.Choice, "choices", Choices, [], needed: true));
+            if (type == FieldType.Text && field.Unique && field.MaxLength is null or > LongestUnique)
             {
-                place.Say(ProblemCode.Value, $"A field that is unique needs a \"maxLength\" of at most {LongestUnique}.");
+                place.Say(ProblemCode.Value, $"A text that is unique needs a \"maxLength\" of at most {LongestUnique}.");
+            }
+
+            if (field.Min > field.Max)
+            {
+                place.Say(ProblemCode.Value, "\"min\" is more than \"max\" here, so no number would do.");
             }
 
             return field;
+
+            // A property that only fields of one type have. When the type itself is wrong, nobody knows which belong here.
+            T Of<T>(FieldType owner, string property, Func<JsonPlace, T> read, T otherwise, bool needed)
+            {
+                if (type is null || type == owner)
+                {
+                    return needed && type is not null ? properties.Required(property, read, otherwise) : properties.Optional(property, read, otherwise);
+                }
+
+                return properties.Optional(property, found =>
+                {
+                    found.Say(ProblemCode.Unknown, $"Only a field of type \"{_types.Single(known => known.Type == owner).Name}\" has \"{property}\".");
+                    return otherwise;
+                }, otherwise);
+            }
         });
 
-        private static string Named(JsonPlace place, HashSet<string> names)
+        private FieldType? Type(JsonPlace place)
         {
-            var name = place.Text();
-            if (name.Length > 0 && (name.Length > LongestName || !FieldName().IsMatch(name)))
-            {
-                place.Say(ProblemCode.Value, $"The name of a field begins with a small letter and has only letters and digits, such as validFrom, and at most {LongestName} of them.");
-            }
-            else if (_namesOfPostgres.Contains(name))
+            var before = Problems.Count;
+            var type = place.OneOf<FieldType>(_types);
+            return Problems.Count == before ? type : null;
+        }
+
+        private IReadOnlyList<Choice> Choices(JsonPlace place)
+        {
+            var names = new HashSet<string>();
+            return place.List(one => one.Object(choice => new Choice(
+                choice.Required("name", name => Named(name, "choice", names), ""),
+                choice.Required("label", Label, _noLabel))));
+        }
+
+        private static string FieldName(JsonPlace place, HashSet<string> names)
+        {
+            var name = Named(place, "field", names);
+            if (_namesOfPostgres.Contains(name))
             {
                 place.Say(ProblemCode.Value, $"The database keeps something of its own under \"{name}\". Give the field another name.");
             }
+
+            return name;
+        }
+
+        /// <summary>Reads a name inside a file, which nothing beside it may have too.</summary>
+        private static string Named(JsonPlace place, string what, HashSet<string> names)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && (name.Length > LongestName || !InnerName().IsMatch(name)))
+            {
+                place.Say(ProblemCode.Value, $"The name of a {what} begins with a small letter and has only letters and digits, such as validFrom, and at most {LongestName} of them.");
+            }
             else if (name.Length > 0 && !names.Add(name))
             {
-                place.Say(ProblemCode.Twice, $"Another field is called \"{name}\" already.");
+                place.Say(ProblemCode.Twice, $"Another {what} is called \"{name}\" already.");
             }
 
             return name;
@@ -278,7 +329,7 @@ public static partial class ApplicationFolder
     private static partial Regex Name();
 
     [GeneratedRegex(@"^[a-z][a-zA-Z0-9]*\z")]
-    private static partial Regex FieldName();
+    private static partial Regex InnerName();
 
     [GeneratedRegex(@"^#[0-9a-fA-F]{6}\z")]
     private static partial Regex ColorCode();

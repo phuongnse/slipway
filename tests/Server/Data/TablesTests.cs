@@ -9,7 +9,7 @@ namespace Slipway.Tests.Server.Data;
 
 public sealed class TablesTests : IAsyncDisposable
 {
-    private static readonly string[] _all = ["reader", "writer"];
+    private static readonly Person _all = Companies.Person("reader", "writer");
 
     private readonly ConcurrentBag<Database> _opened = [];
 
@@ -70,6 +70,39 @@ public sealed class TablesTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_field_that_gets_another_type_than_its_records_have_is_told_and_nothing_is_changed()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var before = Companies.With(Companies.Code, Companies.Days);
+        await AddCompanyAsync(database, before, ("code", "1"), ("days", "7"));
+
+        Assert.Equal(
+            [("entities/company.json", "/fields/0/type"), ("entities/company.json", "/fields/1/type")],
+            await ProblemsAsync(database, Companies.With(Companies.Days with { Name = "code", Required = true }, Companies.Code with { Name = "days" })));
+
+        await AddCompanyAsync(database, before, ("code", "2"), ("days", "8"));
+    }
+
+    [Fact]
+    public async Task Limits_and_choices_that_records_break_are_told()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var before = Companies.With(Companies.Days, Companies.Direction);
+        await AddCompanyAsync(database, before, ("days", "7"), ("direction", "import"));
+        await AddCompanyAsync(database, before, ("days", "90"), ("direction", "export"));
+        await AddCompanyAsync(database, before, ("days", null), ("direction", null));
+
+        Assert.Equal(
+            [("entities/company.json", "/fields/0"), ("entities/company.json", "/fields/0"), ("entities/company.json", "/fields/1")],
+            await ProblemsAsync(database, Companies.With(Companies.Days with { Min = 8, Max = 89 }, Companies.Direction with { Choices = [Companies.Direction.Choices[0]] })));
+
+        // What no record breaks can change.
+        await AddCompanyAsync(database, Companies.With(
+            Companies.Days with { Min = -7, Max = 90 },
+            Companies.Direction with { Choices = [.. Companies.Direction.Choices, Companies.Direction.Choices[0] with { Name = "transit" }] }), ("days", "-7"), ("direction", "transit"));
+    }
+
+    [Fact]
     public async Task A_text_too_long_to_become_unique_is_told_like_any_broken_rule()
     {
         var database = await Postgres.NewDatabaseAsync();
@@ -126,12 +159,25 @@ public sealed class TablesTests : IAsyncDisposable
         await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(database, $"INSERT INTO {Companies.Table("company")} VALUES (gen_random_uuid(), 1, {code})"));
     }
 
+    [Theory]
+    [InlineData("0, NULL")]
+    [InlineData("3651, NULL")]
+    [InlineData("NULL, 'transit'")]
+    public async Task The_database_itself_lets_no_other_number_or_choice_in(string values)
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        await AddCompanyAsync(database, Companies.With(Companies.Days, Companies.Direction), ("days", "1"));
+
+        await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(database, $"INSERT INTO {Companies.Table("company")} VALUES (gen_random_uuid(), 1, {values})"));
+    }
+
     [Fact]
     public async Task A_start_that_changes_nothing_does_not_touch_the_records()
     {
         var database = await Postgres.NewDatabaseAsync();
-        var application = Companies.With(Companies.Code, Companies.Name, Companies.TaxCode);
-        await OpenAsync(database, application);
+        // The last has the longest names for its rules that there can be.
+        var longest = Companies.Days with { Name = new string('a', 40), Min = -9007199254740991, Max = 9007199254740991 };
+        await OpenAsync(database, Companies.With(Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction, longest));
         await using var source = NpgsqlDataSource.Create(database);
         await using var other = await source.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var transaction = await other.BeginTransactionAsync(TestContext.Current.CancellationToken);
@@ -142,7 +188,9 @@ public sealed class TablesTests : IAsyncDisposable
             await held.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        await OpenAsync(database, application);
+        // Another order of the choices is nothing that the records have to know.
+        await OpenAsync(database, Companies.With(
+            Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction with { Choices = [.. Companies.Direction.Choices.Reverse()] }, longest));
     }
 
     [Fact]
@@ -217,6 +265,7 @@ public sealed class TablesTests : IAsyncDisposable
     {
         var opened = await Database.OpenAsync(database, TestContext.Current.CancellationToken);
         _opened.Add(opened);
+        await Companies.MeetAsync(database);
         return await opened.FitAsync(application, TestContext.Current.CancellationToken);
     }
 

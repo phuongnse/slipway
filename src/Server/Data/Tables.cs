@@ -25,8 +25,10 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         FindWhatIsGone(there);
         foreach (var (name, entity) in application.Entities)
         {
-            await AddColumnsAsync(name, entity, there.GetValueOrDefault(name), cancel);
-            await FitRulesAsync(name, entity, rules, cancel);
+            var columns = there.GetValueOrDefault(name);
+            FindOtherTypes(name, entity, columns);
+            await AddColumnsAsync(name, entity, columns, cancel);
+            await FitRulesAsync(name, entity, columns, rules, cancel);
         }
 
         if (_problems.Count > 0)
@@ -42,7 +44,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         return (unique, []);
     }
 
-    private void FindWhatIsGone(Dictionary<string, HashSet<string>> there)
+    private void FindWhatIsGone(Dictionary<string, Dictionary<string, string>> there)
     {
         foreach (var (table, columns) in there)
         {
@@ -53,7 +55,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
                 continue;
             }
 
-            foreach (var column in columns.Except(entity.Fields.Select(field => field.Name)).Order(StringComparer.Ordinal))
+            foreach (var column in columns.Keys.Except(entity.Fields.Select(field => field.Name)).Order(StringComparer.Ordinal))
             {
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(table), "/fields",
                     $"The database has a \"{column}\" for each record, and the application no longer has it. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(table)} yourself."));
@@ -61,23 +63,38 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         }
     }
 
-    private async Task AddColumnsAsync(string name, Entity entity, HashSet<string>? columns, CancellationToken cancel)
+    private void FindOtherTypes(string name, Entity entity, Dictionary<string, string>? columns)
+    {
+        foreach (var (index, field) in entity.Fields.Index().Where(field => !Fits(field.Item, columns)))
+        {
+            _problems.Add(new Problem(ProblemCode.Database, FileOf(name), $"/fields/{index}/type",
+                $"The database keeps \"{field.Name}\" as {columns![field.Name]}, and this type needs {TypeOf(field.Type)}. Take the change back, or remove the column {Sql.Column(field.Name)} of {sql.Table(name)} yourself."));
+        }
+    }
+
+    /// <summary>Whether the column of a field can hold it. One that is not there yet will.</summary>
+    private static bool Fits(Field field, Dictionary<string, string>? columns) =>
+        columns?.GetValueOrDefault(field.Name) is not { } type || type == TypeOf(field.Type);
+
+    private async Task AddColumnsAsync(string name, Entity entity, Dictionary<string, string>? columns, CancellationToken cancel)
     {
         if (columns is null)
         {
             await RunAsync($"CREATE TABLE {sql.Table(name)} ({Sql.Id} uuid PRIMARY KEY, {Sql.Version} bigint NOT NULL)", cancel);
         }
 
-        foreach (var field in entity.Fields.Where(field => columns?.Contains(field.Name) != true))
+        foreach (var field in entity.Fields.Where(field => columns?.ContainsKey(field.Name) != true))
         {
             await RunAsync($"ALTER TABLE {sql.Table(name)} ADD COLUMN {Sql.Column(field.Name)} {TypeOf(field.Type)}", cancel);
         }
     }
 
-    private async Task FitRulesAsync(string name, Entity entity, Dictionary<(string Table, string Rule), string> there, CancellationToken cancel)
+    private async Task FitRulesAsync(
+        string name, Entity entity, Dictionary<string, string>? columns, Dictionary<(string Table, string Rule), string> there, CancellationToken cancel)
     {
         var table = sql.Table(name);
-        var wanted = entity.Fields.Index().SelectMany(field => Rule.Of(field.Item, table).Select(rule => (Place: $"/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
+        // A rule cannot even be asked about when the column has another type.
+        var wanted = entity.Fields.Index().Where(field => Fits(field.Item, columns)).SelectMany(field => Rule.Of(field.Item, table).Select(rule => (Place: $"/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
         foreach (var ((_, rule), given) in there.Where(rule => rule.Key.Table == name && wanted.All(own => own.Rule.Name != rule.Key.Rule)))
         {
             await RunAsync($"ALTER TABLE {table} DROP CONSTRAINT \"{given}\"", cancel);
@@ -123,13 +140,13 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         return rules;
     }
 
-    /// <summary>The columns of each table, without the two that every table has.</summary>
-    private async Task<Dictionary<string, HashSet<string>>> ReadColumnsAsync(CancellationToken cancel)
+    /// <summary>The columns of each table and their types, without the two that every table has.</summary>
+    private async Task<Dictionary<string, Dictionary<string, string>>> ReadColumnsAsync(CancellationToken cancel)
     {
-        var tables = new Dictionary<string, HashSet<string>>();
+        var tables = new Dictionary<string, Dictionary<string, string>>();
         await using var command = new NpgsqlCommand(
             $"""
-            SELECT own.relname, field.attname
+            SELECT own.relname, field.attname, format_type(field.atttypid, field.atttypmod)
             FROM pg_class own
             JOIN pg_attribute field ON field.attrelid = own.oid AND field.attnum > 0 AND NOT field.attisdropped
             WHERE own.relnamespace = '{sql.Schema}'::regnamespace AND own.relkind = 'r'
@@ -145,7 +162,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
 
             if (reader.GetString(1) is not (Sql.Id or Sql.Version) and var column)
             {
-                columns.Add(column);
+                columns.Add(column, reader.GetString(2));
             }
         }
 
@@ -156,7 +173,8 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
 
     private static string TypeOf(FieldType type) => type switch
     {
-        FieldType.Text => "text",
+        FieldType.Text or FieldType.Choice => "text",
+        FieldType.Integer => "bigint",
         _ => throw new InvalidOperationException($"No column can hold a field of type {type}."),
     };
 

@@ -1,0 +1,4 @@
+{
+  "label": { "vi": "Mặt hàng", "en": "Products" },
+  "content": [{ "show": "table", "of": "product", "actions": ["create", "update"] }]
+}

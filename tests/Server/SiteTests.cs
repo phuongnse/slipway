@@ -48,6 +48,29 @@ public sealed partial class SiteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_field_says_what_can_be_entered_in_the_language_of_the_browser()
+    {
+        await using var slipway = await Installation.StartAsync(changes: ("entities/company.json",
+            """
+            { "label": { "vi": "A", "en": "A" }, "fields": [
+              { "name": "days", "label": { "vi": "Số ngày", "en": "Days" }, "type": "integer", "min": -1, "max": 90 },
+              { "name": "direction", "label": { "vi": "Chiều", "en": "Direction" }, "type": "choice", "required": true, "choices": [
+                { "name": "import", "label": { "vi": "Nhập khẩu", "en": "Import" } }, { "name": "export", "label": { "vi": "Xuất khẩu", "en": "Export" } }] }] }
+            """));
+        using var officer = await slipway.SignedInAsync("officer", "officer");
+        officer.Http.DefaultRequestHeaders.Add("Accept-Language", "en");
+
+        var site = await officer.Http.GetFromJsonAsync<JsonElement>(Office, Cancel);
+
+        Assert.Equal(
+            [
+                """{"name":"days","label":"Days","type":"integer","required":false,"maxLength":null,"min":-1,"max":90,"choices":[]}""",
+                """{"name":"direction","label":"Direction","type":"choice","required":true,"maxLength":null,"min":null,"max":null,"choices":[{"name":"import","label":"Import"},{"name":"export","label":"Export"}]}""",
+            ],
+            site.GetProperty("pages")[0].GetProperty("content")[0].GetProperty("fields").EnumerateArray().Select(field => field.GetRawText()));
+    }
+
+    [Fact]
     public async Task Somebody_without_a_role_is_told_of_no_page()
     {
         using var person = await _slipway.SignedInAsync("officer");

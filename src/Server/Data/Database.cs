@@ -3,7 +3,7 @@ using Slipway.Model;
 
 namespace Slipway.Server.Data;
 
-/// <summary>The database of an installation: the people that Slipway knows, and the records of its applications.</summary>
+/// <summary>The database of an installation: the people that Slipway knows, the records of its applications, and what happened to them.</summary>
 public sealed class Database : IAsyncDisposable
 {
     /// <summary>
@@ -28,7 +28,7 @@ public sealed class Database : IAsyncDisposable
                 // The commands of a batch run in one transaction.
                 await using var batch = source.CreateBatch();
                 batch.BatchCommands.Add(new NpgsqlBatchCommand(OneAtATime));
-                foreach (var table in People.Tables)
+                foreach (var table in People.Tables.Append(History.Table))
                 {
                     batch.BatchCommands.Add(new NpgsqlBatchCommand(table));
                 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using Slipway.Model;
 
 namespace Slipway.Server.Data;
@@ -11,10 +12,10 @@ internal static class Entry
 {
     /// <param name="fields">The fields that are to be written. One that nothing was entered for is empty.</param>
     /// <param name="entered">What was entered for each field, by its name.</param>
-    /// <returns>What is to be kept for each field, and everything that is wrong.</returns>
-    public static (Dictionary<string, string?> Values, List<FieldProblem> Problems) Read(IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered)
+    /// <returns>What the database is to keep for each field, and everything that is wrong.</returns>
+    public static (Dictionary<string, object?> Values, List<FieldProblem> Problems) Read(IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered)
     {
-        var values = new Dictionary<string, string?>();
+        var values = new Dictionary<string, object?>();
         var problems = new List<FieldProblem>();
         foreach (var field in fields)
         {
@@ -30,7 +31,16 @@ internal static class Entry
         return (values, problems);
     }
 
-    private static (string? Value, FieldProblemCode? Problem) Read(Field field, string? entered)
+    /// <summary>What the database keeps, as the text that it is everywhere else. There is one for each value, so two can be compared.</summary>
+    public static string? TextOf(object? value) => value switch
+    {
+        null or DBNull => null,
+        string text => text,
+        long number => number.ToString(CultureInfo.InvariantCulture),
+        _ => throw new InvalidOperationException($"No field keeps a {value.GetType()}."),
+    };
+
+    private static (object? Value, FieldProblemCode? Problem) Read(Field field, string? entered)
     {
         string text;
         try
@@ -47,8 +57,27 @@ internal static class Entry
         {
             "" => (null, field.Required ? FieldProblemCode.Missing : null),
             _ when text.Contains('\0', StringComparison.Ordinal) => (null, FieldProblemCode.NotText), // PostgreSQL cannot hold it.
-            _ when text.EnumerateRunes().Count() > field.MaxLength => (null, FieldProblemCode.TooLong),
-            _ => (text, null),
+            _ => field.Type switch
+            {
+                FieldType.Text => text.EnumerateRunes().Count() > field.MaxLength ? (null, FieldProblemCode.TooLong) : (text, null),
+                FieldType.Integer => Whole(field, text),
+                FieldType.Choice => field.Choices.Any(choice => choice.Name == text) ? (text, null) : (null, FieldProblemCode.NotAChoice),
+                _ => throw new InvalidOperationException($"Nobody can enter a field of type {field.Type}."),
+            },
         };
+    }
+
+    private static (object? Value, FieldProblemCode? Problem) Whole(Field field, string text)
+    {
+        // Nothing between the digits: 1.234 is a thousand in one language and one and a bit in another.
+        var digits = text.AsSpan(text[0] is '-' or '+' ? 1 : 0);
+        if (digits.IsEmpty || digits.ContainsAnyExceptInRange('0', '9'))
+        {
+            return (null, FieldProblemCode.NotInteger);
+        }
+
+        return long.TryParse(text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var number) && number >= field.Min && number <= field.Max
+            ? (number, null)
+            : (null, FieldProblemCode.OutOfRange);
     }
 }

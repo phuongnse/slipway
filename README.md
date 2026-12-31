@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it runs one small application: a list of companies. People sign in, look at the list, and add or change a company if their role allows it. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: lists of programmes, products and companies. People sign in, look at the lists, and add or change something if their role allows it. Slipway remembers who changed what, though no page shows that yet. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -28,7 +28,7 @@ Slipway knows you now, but you may not do anything yet. Give yourself a role, in
 dotnet run --project src/Server -- give programme-keeper programme-keeper
 ```
 
-The first word is the role and the second the person. Load the page again, and you can add your first company. `take` takes the role away again, and `people` lists everybody with their roles.
+The first word is the role and the second the person. Load the page again, and you can add your first programme. `take` takes the role away again, and `people` lists everybody with their roles.
 
 The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way: that role may only look.
 

@@ -1,6 +1,7 @@
-import { Alert, Flex, Form, Input, Modal } from 'antd'
+import { Alert, Flex, Form, Input, Modal, Select } from 'antd'
 import { useEffect, useId, useState } from 'react'
 import { failed, type Failed, type Records, type Values } from './api'
+import { labelOf } from './labelOf'
 import type { FieldView, ListedRecord } from './server'
 import { useWords } from './words'
 
@@ -51,11 +52,12 @@ export function RecordForm({
   const takeOver = async (id: string, entered: Values) => {
     const latest = await records.find(id)
     form.setFields(
-      fields.map(({ name }) => {
+      fields.map((field) => {
+        const { name } = field
         const value = latest.values[name] ?? ''
         const mine = entered[name] ?? ''
         const lost = mine !== value && mine !== (known?.values[name] ?? '')
-        return { name, value, errors: [], warnings: lost ? [words.youEntered(mine)] : [] }
+        return { name, value, errors: [], warnings: lost ? [words.youEntered(labelOf(field, mine))] : [] }
       }),
     )
     setKnown(latest)
@@ -107,7 +109,12 @@ export function RecordForm({
       mask={{ closable: false }}
       keyboard={false}
       onCancel={close}
-      afterOpenChange={(open) => open && form.focusField(fields[0]!.name)}
+      afterOpenChange={(open) => {
+        // Whoever was faster than the form is in a field already, and what they type has to stay there.
+        if (open && !document.getElementById(id)?.contains(document.activeElement)) {
+          form.focusField(fields[0]!.name)
+        }
+      }}
     >
       <Flex vertical gap="middle">
         {problem && <Alert type="error" title={words.failed[problem.reason]} />}
@@ -122,11 +129,34 @@ export function RecordForm({
           }
           onFinish={(entered) => void save(entered)}
         >
-          {fields.map(({ name, label, required }) => (
-            <Form.Item key={name} name={name} label={label} required={required}>
-              <Input autoComplete="off" aria-required={required} />
-            </Form.Item>
-          ))}
+          {fields.map(({ name, label, type, required, min, choices }) =>
+            type === 'choice' ? (
+              <Form.Item
+                key={name}
+                name={name}
+                label={label}
+                required={required}
+                // The form holds a text for every field, and "" is nothing. The list shows nothing only without a value.
+                getValueProps={(value: string) => ({ value: value || undefined })}
+                normalize={(value?: string) => value ?? ''}
+              >
+                <Select
+                  aria-required={required}
+                  allowClear={!required}
+                  options={choices.map((choice) => ({ value: choice.name, label: choice.label }))}
+                />
+              </Form.Item>
+            ) : (
+              <Form.Item key={name} name={name} label={label} required={required}>
+                <Input
+                  autoComplete="off"
+                  aria-required={required}
+                  // Digits are all that a phone offers then, so not where a number can be below zero.
+                  inputMode={min !== null && min >= 0 ? 'numeric' : undefined}
+                />
+              </Form.Item>
+            ),
+          )}
         </Form>
       </Flex>
     </Modal>

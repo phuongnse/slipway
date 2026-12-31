@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using Slipway.Model;
 
 namespace Slipway.Server.Data;
@@ -28,6 +30,23 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
             yield return Check($"{field.Name} maxLength {length}", $"char_length({column}) <= {length}", $"longer than {length} characters");
         }
 
+        if (field.Min is { } min)
+        {
+            yield return Check($"{field.Name} min {min}", $"{column} >= {min}", $"less than {min}");
+        }
+
+        if (field.Max is { } max)
+        {
+            yield return Check($"{field.Name} max {max}", $"{column} <= {max}", $"more than {max}");
+        }
+
+        if (field.Choices.Count > 0)
+        {
+            // Their names are letters and digits, so none can end the quotes.
+            var names = field.Choices.Select(choice => $"'{choice.Name}'").Order(StringComparer.Ordinal).ToList();
+            yield return Check($"{field.Name} choice {Digest(names)}", $"{column} IN ({string.Join(", ", names)})", $"none of {string.Join(", ", names)}");
+        }
+
         if (field.Unique)
         {
             // The database picks the name, since this rule makes an index, and two tables cannot have one of the same name.
@@ -35,6 +54,9 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
                 $"{column} IN (SELECT {column} FROM {table} GROUP BY {column} HAVING count(*) > 1)", "the same as another");
         }
     }
+
+    // PostgreSQL cuts a name after 63 bytes, which cannot hold a list. This differs whenever the list does.
+    private static string Digest(List<string> names) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(names))))[..12];
 
     // No value is no wrong value: a check that has nothing to compare is not false.
     private static Rule Check(string name, string isTrue, string says) => new(name, $"CONSTRAINT \"{name}\" CHECK ({isTrue})", $"NOT ({isTrue})", says);

@@ -1,6 +1,6 @@
 # Working on Slipway
 
-[README.md](README.md) says what Slipway is. So far a server reads the folder of an application, makes the tables for its records, and refuses to run when something is wrong. People sign in with OpenID Connect, which says only who they are. Slipway keeps which roles they have in which application, and asks on every request. Records are listed, added and changed over HTTP as the roles allow. The browser asks what a site shows to this person, and draws just that with Ant Design. The types that it uses are made from the server at each build.
+[README.md](README.md) says what Slipway is. So far a server reads the folder of an application, makes the tables for its records, and refuses to run when something is wrong. People sign in with OpenID Connect, which says only who they are. Slipway keeps which roles they have in which application, and asks on every request. Records are listed, added and changed over HTTP as the roles allow, and each change is kept with who made it, when, and what the values were before. The browser asks what a site shows to this person, and draws just that with Ant Design. The types that it uses are made from the server at each build.
 
 **Slipway is to become a platform for real use:** many applications, many people and many records, over years. What is costly to change later has to hold for that from the start. This is about how something needed is made, not a reason to build more than is needed now.
 
@@ -27,7 +27,7 @@ The name of a test is a sentence with underscores that says what is true: `An_ad
 | Job | Where |
 |---|---|
 | What the files of an application look like, reading and checking them | `src/Model/` |
-| The server: signing in, people and their roles, tables and records and the only way to them | `src/Server/` |
+| The server: signing in, people and their roles, tables, records with their history, and the only way to them | `src/Server/` |
 | What the browser shows | `web/` |
 | The application that proves the platform | `samples/` |
 | What Slipway needs beside itself to try it out | `compose.yaml`, `keycloak/` |

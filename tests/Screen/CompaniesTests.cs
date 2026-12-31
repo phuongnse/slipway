@@ -33,6 +33,21 @@ public sealed class CompaniesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Who_types_while_a_form_still_opens_stays_in_the_field_they_chose()
+    {
+        await using var keeper = await OpenAsync("programme-keeper");
+        await keeper.Button("Add").ClickAsync();
+        var name = keeper.Dialog.GetByLabel("Name");
+        await name.FocusAsync();
+
+        // Slowly enough to go on after the form has opened.
+        await keeper.Page.Keyboard.TypeAsync("Typed at once", new() { Delay = 80 });
+
+        await Expect(name).ToHaveValueAsync("Typed at once");
+        await Expect(keeper.Dialog.GetByLabel("Code")).ToHaveValueAsync("");
+    }
+
+    [Fact]
     public async Task A_form_is_saved_once_also_when_it_has_only_one_field()
     {
         await using var slipway = await Installation.StartAsync(changes: ("entities/company.json",
