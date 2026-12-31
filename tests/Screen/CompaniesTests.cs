@@ -33,6 +33,35 @@ public sealed class CompaniesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_form_is_saved_once_also_when_it_has_only_one_field()
+    {
+        await using var slipway = await Installation.StartAsync(changes: ("entities/company.json",
+            """{ "label": { "vi": "A", "en": "A" }, "fields": [{ "name": "name", "label": { "vi": "Tên", "en": "Name" }, "type": "text" }] }"""));
+        await using var keeper = await OpenAsync("programme-keeper", slipway: slipway);
+        // What is sent twice is sent before the first answer comes, so the count is right once the form has closed.
+        var sent = new List<string?>();
+        keeper.Page.Request += (_, request) =>
+        {
+            if (request.Method == "POST")
+            {
+                sent.Add(request.PostData);
+            }
+        };
+
+        await keeper.Button("Add").ClickAsync();
+        await keeper.Dialog.GetByLabel("Name").FillAsync("By key");
+        await keeper.Dialog.GetByLabel("Name").PressAsync("Enter");
+        await Expect(keeper.Dialog).ToBeHiddenAsync();
+        Assert.Equal(["""{"values":{"name":"By key"}}"""], sent);
+
+        await keeper.Button("Add").ClickAsync();
+        await keeper.Dialog.GetByLabel("Name").FillAsync("By two clicks");
+        await keeper.Dialog.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).EvaluateAsync("button => { button.click(); button.click() }");
+        await Expect(keeper.Dialog).ToBeHiddenAsync();
+        Assert.Equal(["""{"values":{"name":"By key"}}""", """{"values":{"name":"By two clicks"}}"""], sent);
+    }
+
+    [Fact]
     public async Task What_is_wrong_stands_under_its_field_until_that_is_changed()
     {
         await _slipway.RunSqlAsync(Company("A1", "First"));
@@ -127,12 +156,13 @@ public sealed class CompaniesTests : IAsyncLifetime
     }
 
     /// <summary>Somebody whose account is called as the role that they have.</summary>
-    private async Task<OpenPage> OpenAsync(string account, string language = "en-GB")
+    private async Task<OpenPage> OpenAsync(string account, string language = "en-GB", Installation? slipway = null)
     {
         // Slipway gives roles only to people whom it has seen.
-        using (await _slipway.SignedInAsync(account, account))
+        slipway ??= _slipway;
+        using (await slipway.SignedInAsync(account, account))
         {
-            return await OpenPage.SignInAsync(_slipway, account, language);
+            return await OpenPage.SignInAsync(slipway, account, language);
         }
     }
 

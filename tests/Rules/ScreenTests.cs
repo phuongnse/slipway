@@ -3,7 +3,7 @@ using System.Text.RegularExpressions;
 
 namespace Slipway.Tests.Rules;
 
-/// <summary>How the screen looks is told to Ant Design itself, in web/src/Look.tsx. Styles over its own are why screens differ from each other.</summary>
+/// <summary>Keeps the rule of AGENTS.md about how the screen looks.</summary>
 public partial class ScreenTests
 {
     [Fact]

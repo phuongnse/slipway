@@ -35,6 +35,19 @@ public sealed partial class SiteTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_page_without_actions_offers_none_to_somebody_who_may_do_them_elsewhere()
+    {
+        await using var slipway = await Installation.StartAsync(changes: ("pages/companies.json",
+            """{ "label": { "vi": "A", "en": "A" }, "content": [{ "show": "table", "of": "company" }] }"""));
+        using var keeper = await slipway.SignedInAsync("programme-keeper", "programme-keeper");
+
+        var site = await keeper.Http.GetFromJsonAsync<JsonElement>(Office, Cancel);
+
+        var table = site.GetProperty("pages")[0].GetProperty("content")[0];
+        Assert.Equal((false, false), (table.GetProperty("mayCreate").GetBoolean(), table.GetProperty("mayUpdate").GetBoolean()));
+    }
+
+    [Fact]
     public async Task Somebody_without_a_role_is_told_of_no_page()
     {
         using var person = await _slipway.SignedInAsync("officer");

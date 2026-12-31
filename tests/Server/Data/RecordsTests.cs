@@ -153,6 +153,20 @@ public sealed class RecordsTests : IAsyncLifetime
         Assert.Equal(Records.PageSize, first.Records.Count);
     }
 
+    [Theory]
+    [InlineData(false, "B2 C3 A1")]
+    [InlineData(true, "C3 B2 A1")]
+    public async Task Records_without_a_value_come_last_in_both_directions(bool descending, string expected)
+    {
+        await CreateAsync("A1", "Zero");
+        await _records.CreateAsync(_writer, "company", Companies.Entered(("code", "B2"), ("name", "First"), ("taxCode", "1")), Cancel);
+        await _records.CreateAsync(_writer, "company", Companies.Entered(("code", "C3"), ("name", "Second"), ("taxCode", "2")), Cancel);
+
+        var page = await _records.ListAsync(_reader, "company", new RecordOrder("taxCode", descending), cancel: Cancel);
+
+        Assert.Equal(expected, string.Join(' ', page.Records.Select(record => record.Values["code"])));
+    }
+
     private Task<RecordVersion> CreateAsync(string code, string name) => _records.CreateAsync(_writer, "company", Companies.Entered(("code", code), ("name", name)), Cancel);
 
     /// <summary>Waits for the moment itself, which PostgreSQL knows, and not for some time.</summary>

@@ -1,5 +1,5 @@
 import { Alert, Flex, Form, Input, Modal } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useId, useState } from 'react'
 import { failed, type Failed, type Records, type Values } from './api'
 import type { FieldView, ListedRecord } from './server'
 import { useWords } from './words'
@@ -21,6 +21,7 @@ export function RecordForm({
   saved: () => void
 }) {
   const words = useWords()
+  const id = useId()
   const [form] = Form.useForm<Record<string, string>>()
   // The record as this form knows it, which changes when somebody else saved it meanwhile.
   const [known, setKnown] = useState(record)
@@ -100,17 +101,18 @@ export function RecordForm({
       okText={words.save}
       cancelText={words.cancel}
       // Not Ant Design's own sign that it is busy: after a fast answer that never goes away, unseen, and is read out.
-      okButtonProps={{ disabled: busy }}
+      // It belongs to the form, though it stands outside of it, so the Enter key does what a click on it does.
+      okButtonProps={{ disabled: busy, htmlType: 'submit', form: id }}
       // Neither a click beside it nor a key loses what was entered.
       mask={{ closable: false }}
       keyboard={false}
-      onOk={form.submit}
       onCancel={close}
       afterOpenChange={(open) => open && form.focusField(fields[0]!.name)}
     >
       <Flex vertical gap="middle">
         {problem && <Alert type="error" title={words.failed[problem.reason]} />}
         <Form
+          id={id}
           form={form}
           layout="vertical"
           disabled={busy}
@@ -122,7 +124,7 @@ export function RecordForm({
         >
           {fields.map(({ name, label, required }) => (
             <Form.Item key={name} name={name} label={label} required={required}>
-              <Input autoComplete="off" aria-required={required} onPressEnter={form.submit} />
+              <Input autoComplete="off" aria-required={required} />
             </Form.Item>
           ))}
         </Form>

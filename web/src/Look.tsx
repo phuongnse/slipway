@@ -17,8 +17,7 @@ const darkerUnderTheMouse: MappingAlgorithm = (seed, map = theme.defaultAlgorith
 })
 
 /**
- * Gives everything in it the language and the looks of a site. This is the only place that says how Slipway looks: the
- * rest uses Ant Design as it is, and no style names a class of it.
+ * Gives everything in it the language and the looks of a site. AGENTS.md says why looks are told only here.
  */
 export function Look({ language, color, children }: { language: string; color: string; children: ReactNode }) {
   useEffect(() => {
