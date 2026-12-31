@@ -45,12 +45,64 @@ public sealed partial class PageTests : IAsyncLifetime
     public async Task An_address_that_does_not_exist_is_not_found() =>
         Assert.Equal(HttpStatusCode.NotFound, await AskAsync("/nothing-here"));
 
+    [Fact]
+    public async Task A_page_that_does_not_exist_is_told_in_the_language_of_the_browser() =>
+        await AssertSpeaksTheLanguageOfTheBrowserAsync(_officer, "/permits/shop", HttpStatusCode.NotFound);
+
+    [Fact]
+    public async Task A_sign_in_that_fails_is_told_in_the_language_of_the_browser()
+    {
+        using var browser = new Browser(_slipway.Address);
+
+        await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/signin-oidc?code=old&state=old", HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
+    public async Task A_sign_in_that_cannot_be_reached_is_told_in_the_language_of_the_browser()
+    {
+        // Nothing listens there. Slipway starts all the same, since Keycloak may come up later.
+        await using var alone = await Installation.StartAsync("http://127.0.0.1:1/realms/slipway");
+        using var browser = new Browser(alone.Address);
+
+        await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/", HttpStatusCode.ServiceUnavailable);
+    }
+
     private async Task<HttpStatusCode> AskAsync(string address)
     {
         using var answer = await _officer.Http.GetAsync(address, TestContext.Current.CancellationToken);
         return answer.StatusCode;
     }
 
+    /// <summary>Asks with a browser in Vietnamese, in English and in French. Slipway speaks the first two, and the application has Vietnamese first.</summary>
+    private static async Task AssertSpeaksTheLanguageOfTheBrowserAsync(Browser browser, string address, HttpStatusCode status)
+    {
+        var vietnamese = await SayAsync(browser, address, status, "vi-VN");
+        var english = await SayAsync(browser, address, status, "en-GB");
+        var french = await SayAsync(browser, address, status, "fr");
+
+        Assert.Equal("vi", vietnamese.Language);
+        Assert.Equal("en", english.Language);
+        Assert.NotEqual(vietnamese.Heading, english.Heading);
+        Assert.NotEqual(vietnamese.Link, english.Link);
+        Assert.Equal(vietnamese, french);
+    }
+
+    /// <returns>The language that the page names, and what its heading and its link say.</returns>
+    private static async Task<(string Language, string Heading, string Link)> SayAsync(Browser browser, string address, HttpStatusCode status, string language)
+    {
+        using var request = new HttpRequestMessage(HttpMethod.Get, address);
+        request.Headers.AcceptLanguage.ParseAdd(language);
+        using var answer = await browser.Http.SendAsync(request, TestContext.Current.CancellationToken);
+
+        Assert.Equal(status, answer.StatusCode);
+        var said = Said().Match(await answer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+        Assert.True(said.Success, $"The page for {language} says nothing that is recognised.");
+        return (said.Groups[1].Value, said.Groups[2].Value, said.Groups[3].Value);
+    }
+
     [GeneratedRegex("(?:src|href)=\"([^\"]+)\"")]
     private static partial Regex Loaded();
+
+    [GeneratedRegex("<html lang=\"([^\"]+)\"><title>[^<]*</title><h1>([^<]*)</h1><p><a href=\"/\">([^<]*)</a>")]
+    private static partial Regex Said();
 }

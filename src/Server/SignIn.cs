@@ -53,7 +53,7 @@ internal static partial class SignIn
                 {
                     context.HandleResponse();
                     // It goes nowhere by itself, or a sign-in that fails would go round in circles.
-                    return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, "Signing in did not work.", "Try again");
+                    return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, words => (words.SignInFailed, words.Again));
                 };
             });
 
@@ -119,7 +119,7 @@ internal static partial class SignIn
         {
             // Its description could not be read, so there is no address to go to.
             CannotBeReached(context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn)), problem);
-            await Screen.SayAsync(context, StatusCodes.Status503ServiceUnavailable, "The sign-in cannot be reached.", "Try again");
+            await Screen.SayAsync(context, StatusCodes.Status503ServiceUnavailable, words => (words.SignInUnreachable, words.Again));
         }
     }
 
