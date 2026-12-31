@@ -56,7 +56,8 @@
     "auto": true
   },
   "autopilot": {
-    "enabled": true
+    "enabled": true,
+    "max_parallel": 3
   },
   "protected_paths": [
     "scripts/**",
