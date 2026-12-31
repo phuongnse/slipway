@@ -28,9 +28,9 @@ public sealed class Database : IAsyncDisposable
                 // The commands of a batch run in one transaction.
                 await using var batch = source.CreateBatch();
                 batch.BatchCommands.Add(new NpgsqlBatchCommand(OneAtATime));
-                foreach (var table in People.Tables.Append(History.Table))
+                foreach (var one in (string[])[.. People.Tables, History.Table, Counter.Table, Counter.MakeOrder])
                 {
-                    batch.BatchCommands.Add(new NpgsqlBatchCommand(table));
+                    batch.BatchCommands.Add(new NpgsqlBatchCommand(one));
                 }
 
                 return await batch.ExecuteNonQueryAsync(cancel);

@@ -25,10 +25,14 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         FindWhatIsGone(there);
         foreach (var (name, entity) in application.Entities)
         {
-            var columns = there.GetValueOrDefault(name);
-            FindOtherTypes(name, entity, columns);
-            await AddColumnsAsync(name, entity, columns, cancel);
-            await FitRulesAsync(name, entity, columns, rules, cancel);
+            FindOtherTypes(name, entity, there.GetValueOrDefault(name));
+            await AddColumnsAsync(name, entity, there.GetValueOrDefault(name), cancel);
+        }
+
+        // Only now, since a rule can name the table of another entity.
+        foreach (var (name, entity) in application.Entities)
+        {
+            await FitRulesAsync(name, entity, there.GetValueOrDefault(name), rules, cancel);
         }
 
         if (_problems.Count > 0)
@@ -94,7 +98,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
     {
         var table = sql.Table(name);
         // A rule cannot even be asked about when the column has another type.
-        var wanted = entity.Fields.Index().Where(field => Fits(field.Item, columns)).SelectMany(field => Rule.Of(field.Item, table).Select(rule => (Place: $"/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
+        var wanted = entity.Fields.Index().Where(field => Fits(field.Item, columns)).SelectMany(field => Rule.Of(field.Item, sql, name).Select(rule => (Place: $"/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
         foreach (var ((_, rule), given) in there.Where(rule => rule.Key.Table == name && wanted.All(own => own.Rule.Name != rule.Key.Rule)))
         {
             await RunAsync($"ALTER TABLE {table} DROP CONSTRAINT \"{given}\"", cancel);
@@ -128,7 +132,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
             FROM pg_constraint rule
             JOIN pg_class own ON own.oid = rule.conrelid
             JOIN pg_attribute field ON field.attrelid = own.oid AND field.attnum = rule.conkey[1]
-            WHERE own.relnamespace = '{sql.Schema}'::regnamespace AND rule.contype IN ('c', 'u')
+            WHERE own.relnamespace = '{sql.Schema}'::regnamespace AND rule.contype IN ('c', 'u', 'f')
             """, connection);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         while (await reader.ReadAsync(cancel))
@@ -173,8 +177,9 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
 
     private static string TypeOf(FieldType type) => type switch
     {
-        FieldType.Text or FieldType.Choice => "text",
+        FieldType.Text or FieldType.Choice or FieldType.AutoNumber => "text",
         FieldType.Integer => "bigint",
+        FieldType.Reference => "uuid",
         _ => throw new InvalidOperationException($"No column can hold a field of type {type}."),
     };
 

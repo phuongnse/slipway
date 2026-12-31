@@ -23,7 +23,8 @@ internal static class Companies
     public static Application With(params Field[] fields) => new(
         "companies",
         ["en"],
-        new Dictionary<string, Entity> { ["company"] = new(Label, fields) },
+        TimeZoneInfo.Utc,
+        new Dictionary<string, Entity> { ["company"] = new(Label, fields, []) },
         new Dictionary<string, Page>(),
         new Dictionary<string, Role>
         {
@@ -31,6 +32,22 @@ internal static class Companies
             ["writer"] = new([new Grant("company", [RecordAction.Create]), new Grant("company", [RecordAction.Update])]),
         },
         new Dictionary<string, Site>());
+
+    /// <summary>The same with permits beside the companies, which are shown by some of their fields.</summary>
+    public static Application WithPermits(Field[] company, string[] shownBy, params Field[] permit)
+    {
+        var application = With(company);
+        return application with
+        {
+            Entities = new Dictionary<string, Entity> { ["company"] = new(Label, company, shownBy), ["permit"] = new(Label, permit, []) },
+            Roles = application.Roles.ToDictionary(role => role.Key, role => new Role([.. role.Value.Records, .. role.Value.Records.Select(grant => grant with { Entity = "permit" })])),
+        };
+    }
+
+    public static Field To(string name, string entity) => new(name, Label, FieldType.Reference, Required: false, Unique: false, MaxLength: null, Min: null, Max: null, Choices: [], To: entity);
+
+    public static Field Number(string format) =>
+        new("number", Label, FieldType.AutoNumber, Required: false, Unique: true, MaxLength: 500, Min: null, Max: null, Choices: [], Format: NumberFormat.Parse(format));
 
     /// <summary>Always the same person, whose name is Somebody, with these roles.</summary>
     public static Person Person(params string[] roles) => new(_somebody, "Somebody", roles);

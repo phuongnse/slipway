@@ -11,7 +11,7 @@ public class StartTests
         var folder = Directory.CreateTempSubdirectory("slipway-");
         try
         {
-            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "application.json"), """{ "name": "permits", "languages": ["vi"], "colour": "red" }""", TestContext.Current.CancellationToken);
+            await File.WriteAllTextAsync(Path.Combine(folder.FullName, "application.json"), """{ "name": "permits", "languages": ["vi"], "timeZone": "Asia/Ho_Chi_Minh", "colour": "red" }""", TestContext.Current.CancellationToken);
 
             var (code, _, errors) = await Installation.RunAsync("--application", folder.FullName);
 

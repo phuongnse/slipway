@@ -1,7 +1,8 @@
 import { Alert, Flex, Form, Input, Modal, Select } from 'antd'
-import { useEffect, useId, useState } from 'react'
-import { failed, type Failed, type Records, type Values } from './api'
+import { useEffect, useId, useMemo, useState } from 'react'
+import { failed, recordsOf, type Failed, type Records, type Values } from './api'
 import { labelOf } from './labelOf'
+import { ReferenceInput } from './ReferenceInput'
 import type { FieldView, ListedRecord } from './server'
 import { useWords } from './words'
 
@@ -10,6 +11,7 @@ export function RecordForm({
   title,
   fields,
   records,
+  application,
   record,
   close,
   saved,
@@ -17,6 +19,7 @@ export function RecordForm({
   title: string
   fields: FieldView[]
   records: Records
+  application: string
   record?: ListedRecord
   close: () => void
   saved: () => void
@@ -26,6 +29,12 @@ export function RecordForm({
   const [form] = Form.useForm<Record<string, string>>()
   // The record as this form knows it, which changes when somebody else saved it meanwhile.
   const [known, setKnown] = useState(record)
+  // What people see of the records that were chosen here, by their id. Of others the record itself says it.
+  const [chosen, setChosen] = useState<Record<string, string>>({})
+  const others = useMemo(
+    () => Object.fromEntries(fields.flatMap(({ name, to }) => (to ? [[name, recordsOf(application, to)]] : []))),
+    [fields, application],
+  )
   const [problem, setProblem] = useState<Failed>()
   const [busy, setBusy] = useState(false)
   const [firstWrong, setFirstWrong] = useState<string>()
@@ -35,6 +44,11 @@ export function RecordForm({
       form.focusField(firstWrong)
     }
   }, [form, busy, firstWrong])
+
+  const seen = (field: FieldView, value: string) =>
+    chosen[value] ??
+    (value === known?.values[field.name] ? known.references[field.name] : undefined) ??
+    labelOf(field, value)
 
   const store = async (entered: Values) => {
     if (!known) {
@@ -57,7 +71,7 @@ export function RecordForm({
         const value = latest.values[name] ?? ''
         const mine = entered[name] ?? ''
         const lost = mine !== value && mine !== (known?.values[name] ?? '')
-        return { name, value, errors: [], warnings: lost ? [words.youEntered(labelOf(field, mine))] : [] }
+        return { name, value, errors: [], warnings: lost ? [words.youEntered(seen(field, mine))] : [] }
       }),
     )
     setKnown(latest)
@@ -111,8 +125,9 @@ export function RecordForm({
       onCancel={close}
       afterOpenChange={(open) => {
         // Whoever was faster than the form is in a field already, and what they type has to stay there.
-        if (open && !document.getElementById(id)?.contains(document.activeElement)) {
-          form.focusField(fields[0]!.name)
+        const first = fields[0]
+        if (first && open && !document.getElementById(id)?.contains(document.activeElement)) {
+          form.focusField(first.name)
         }
       }}
     >
@@ -129,22 +144,36 @@ export function RecordForm({
           }
           onFinish={(entered) => void save(entered)}
         >
-          {fields.map(({ name, label, type, required, min, choices }) =>
-            type === 'choice' ? (
+          {fields.map((field) => {
+            const { name, label, type, required, min, choices } = field
+            const other = others[name]
+            return type === 'choice' || other ? (
               <Form.Item
                 key={name}
                 name={name}
                 label={label}
                 required={required}
                 // The form holds a text for every field, and "" is nothing. The list shows nothing only without a value.
-                getValueProps={(value: string) => ({ value: value || undefined })}
+                getValueProps={(value: string) => ({
+                  value: value || undefined,
+                  ...(other && { text: seen(field, value) }),
+                })}
                 normalize={(value?: string) => value ?? ''}
               >
-                <Select
-                  aria-required={required}
-                  allowClear={!required}
-                  options={choices.map((choice) => ({ value: choice.name, label: choice.label }))}
-                />
+                {other ? (
+                  <ReferenceInput
+                    aria-required={required}
+                    allowClear={!required}
+                    records={other}
+                    chosen={({ id, text }) => setChosen((before) => ({ ...before, [id]: text }))}
+                  />
+                ) : (
+                  <Select
+                    aria-required={required}
+                    allowClear={!required}
+                    options={choices.map((choice) => ({ value: choice.name, label: choice.label }))}
+                  />
+                )}
               </Form.Item>
             ) : (
               <Form.Item key={name} name={name} label={label} required={required}>
@@ -155,8 +184,8 @@ export function RecordForm({
                   inputMode={min !== null && min >= 0 ? 'numeric' : undefined}
                 />
               </Form.Item>
-            ),
-          )}
+            )
+          })}
         </Form>
       </Flex>
     </Modal>

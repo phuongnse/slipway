@@ -1,5 +1,6 @@
 {
   "label": { "vi": "Chương trình", "en": "Programme" },
+  "shownBy": ["name"],
   "fields": [
     {
       "name": "name",

@@ -1,4 +1,4 @@
 {
   "label": { "vi": "Văn phòng", "en": "Office" },
-  "pages": ["programmes", "products", "companies"]
+  "pages": ["applications", "programmes", "products", "companies"]
 }

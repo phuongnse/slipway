@@ -13,7 +13,7 @@ public sealed class ApplicationFolderTests : IDisposable
 
     private static readonly Dictionary<string, string> _files = new()
     {
-        ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"] }""",
+        ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""",
         [Company] = Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""),
         [Companies] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""",
         [Officer] = """{ "records": [{ "entity": "company", "may": ["read"] }] }""",
@@ -25,17 +25,20 @@ public sealed class ApplicationFolderTests : IDisposable
     /// <summary>A file, what it says instead, and the one problem that comes of it with its place.</summary>
     public static TheoryData<string, string, ProblemCode, string> Mistakes => new()
     {
-        { "application.json", """{ "name": "permits", "languages": [] }""", ProblemCode.Value, "/languages" },
-        { "application.json", """{ "name": "permits", "languages": ["vi", "en", "vi"] }""", ProblemCode.Twice, "/languages/2" },
-        { "application.json", """{ "name": "permits", "languages": ["vi", "english"] }""", ProblemCode.Value, "/languages/1" },
-        { "application.json", """{ "name": "permits" }""", ProblemCode.Missing, "" },
-        { "application.json", """{ "languages": ["vi", "en"] }""", ProblemCode.Missing, "" },
-        { "application.json", """{ "name": "Trade permits", "languages": ["vi", "en"] }""", ProblemCode.Value, "/name" },
-        { "application.json", $$"""{ "name": "{{new string('a', 41)}}", "languages": ["vi", "en"] }""", ProblemCode.Value, "/name" },
-        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "language": "vi" }""", ProblemCode.Unknown, "/language" },
-        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], }""", ProblemCode.Json, "" },
-        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "languages": ["vi", "en"] }""", ProblemCode.Twice, "/languages" },
+        { "application.json", """{ "name": "permits", "languages": [], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/languages" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en", "vi"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Twice, "/languages/2" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "english"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/languages/1" },
+        { "application.json", """{ "name": "permits", "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Missing, "" },
+        { "application.json", """{ "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Missing, "" },
+        { "application.json", """{ "name": "Trade permits", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/name" },
+        { "application.json", $$"""{ "name": "{{new string('a', 41)}}", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/name" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh", "language": "vi" }""", ProblemCode.Unknown, "/language" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh", }""", ProblemCode.Json, "" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Twice, "/languages" },
         { "application.json", "[]", ProblemCode.Value, "" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"] }""", ProblemCode.Missing, "" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Atlantis" }""", ProblemCode.Value, "/timeZone" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "SE Asia Standard Time" }""", ProblemCode.Value, "/timeZone" },
         { Company, $$"""{ {{Label}}, "fields": [] }""", ProblemCode.Value, "/fields" },
         { Company, """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""", ProblemCode.Missing, "/label" },
         { Company, Entity("""{ "name": "code", "label": { "vi": "Mã", "en": "Code", "de": "Nummer" }, "type": "text" }"""), ProblemCode.Unknown, "/fields/0/label/de" },
@@ -68,6 +71,22 @@ public sealed class ApplicationFolderTests : IDisposable
         { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "to import", {{Label}} }] }"""), ProblemCode.Value, "/fields/0/choices/0/name" },
         { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import", {{Label}} }, { "name": "import", {{Label}} }] }"""), ProblemCode.Twice, "/fields/0/choices/1/name" },
         { Company, Entity($$"""{ "name": "direction", {{Label}}, "type": "choice", "choices": [{ "name": "import", "label": { "vi": "Nhập" } }] }"""), ProblemCode.Missing, "/fields/0/choices/0/label" },
+        { Company, Entity($$"""{ "name": "parent", {{Label}}, "type": "reference" }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "parent", {{Label}}, "type": "reference", "to": "person" }"""), ProblemCode.Unknown, "/fields/0/to" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "to": "company" }"""), ProblemCode.Unknown, "/fields/0/to" },
+        // Another record refers to these, and nothing says how to show them.
+        { Company, Entity($$"""{ "name": "parent", {{Label}}, "type": "reference", "to": "company" }"""), ProblemCode.Missing, "" },
+        { Company, ShownBy("[\"name\"]"), ProblemCode.Unknown, "/shownBy/0" },
+        { Company, ShownBy("[\"days\"]"), ProblemCode.Unknown, "/shownBy/0" },
+        { Company, ShownBy("[\"code\", \"code\"]"), ProblemCode.Twice, "/shownBy/1" },
+        { Company, ShownBy("[\"note\"]"), ProblemCode.Value, "/shownBy" },
+        { Company, ShownBy("[]"), ProblemCode.Value, "/shownBy" },
+        { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber" }"""), ProblemCode.Missing, "/fields/0" },
+        { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{month}-{0000}" }"""), ProblemCode.Value, "/fields/0/format" },
+        { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "required": true }"""), ProblemCode.Unknown, "/fields/0/required" },
+        { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "unique": true }"""), ProblemCode.Unknown, "/fields/0/unique" },
+        { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "maxLength": 9 }"""), ProblemCode.Unknown, "/fields/0/maxLength" },
+        { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "format": "D-{0}" }"""), ProblemCode.Unknown, "/fields/0/format" },
         { Companies, $$"""{ {{Label}}, "content": [] }""", ProblemCode.Value, "/content" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "chart", "of": "company" }] }""", ProblemCode.Value, "/content/0/show" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "person" }] }""", ProblemCode.Unknown, "/content/0/of" },
@@ -154,6 +173,43 @@ public sealed class ApplicationFolderTests : IDisposable
     }
 
     [Fact]
+    public void A_field_can_refer_to_a_record_or_hold_a_number_that_Slipway_gives()
+    {
+        var (application, problems) = Read(new(_files)
+        {
+            [Company] = ShownBy("[\"code\", \"note\"]"),
+            ["entities/permit.json"] = Entity($$"""
+                { "name": "number", {{Label}}, "type": "autoNumber", "format": "GP-{0000}" },
+                { "name": "company", {{Label}}, "type": "reference", "to": "company", "required": true }
+                """),
+        });
+
+        Assert.Empty(problems);
+        Assert.Equal("Asia/Ho_Chi_Minh", application!.TimeZone.Id);
+        Assert.Equal(["code", "note"], application.Entities["company"].ShownBy);
+        var fields = application.Entities["permit"].Fields;
+        Assert.Equal((FieldType.AutoNumber, false, true, false), (fields[0].Type, fields[0].Required, fields[0].Unique, fields[0].IsEntered));
+        Assert.NotNull(fields[0].Format);
+        Assert.Equal((FieldType.Reference, "company", true, true), (fields[1].Type, fields[1].To, fields[1].Required, fields[1].IsEntered));
+    }
+
+    [Theory]
+    [InlineData("""{ "entity": "permit", "may": ["read"] }""", "/records/0")]
+    [InlineData("""{ "entity": "company", "may": ["create", "update"] }, { "entity": "permit", "may": ["create"] }""", "/records/1")]
+    [InlineData("""{ "entity": "permit", "may": ["read"] }, { "entity": "company", "may": ["read"] }""", null)]
+    public void A_role_that_may_use_records_has_to_read_those_that_they_refer_to(string records, string? place)
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = ShownBy("[\"code\"]"),
+            ["entities/permit.json"] = Entity($$"""{ "name": "company", {{Label}}, "type": "reference", "to": "company" }"""),
+            [Officer] = $$"""{ "records": [{{records}}] }""",
+        });
+
+        Assert.Equal(place is null ? [] : [(Officer, place)], problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
     public void What_need_not_be_said_is_left_out()
     {
         var (application, problems) = Read(new(_files) { [Office] = $$"""{ {{Label}}, "pages": ["companies"] }""" });
@@ -199,7 +255,7 @@ public sealed class ApplicationFolderTests : IDisposable
     {
         var (_, problems) = Read(new(_files)
         {
-            ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"], "colour": "red" }""",
+            ["application.json"] = """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh", "colour": "red" }""",
             [Company] = """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""",
         });
 
@@ -265,6 +321,13 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal(ProblemCode.Missing, Assert.Single(ApplicationFolder.Read(Path.Combine(_folder, "nowhere")).Problems).Code);
 
     private static string Site(string pages, string color) => $$"""{ {{Label}}, "pages": {{pages}}, "theme": { "color": "{{color}}" } }""";
+
+    /// <summary>A company with a code that is required, a note that is not, and days, which are no text.</summary>
+    private static string ShownBy(string fields) => $$"""
+        { {{Label}}, "shownBy": {{fields}}, "fields": [
+          { "name": "code", {{Label}}, "type": "text", "required": true }, { "name": "note", {{Label}}, "type": "text" },
+          { "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9 }] }
+        """;
 
     private static string Entity(string fields) => $$"""{ {{Label}}, "fields": [{{fields}}] }""";
 
