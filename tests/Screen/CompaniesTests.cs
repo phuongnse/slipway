@@ -91,7 +91,7 @@ public sealed class CompaniesTests : IAsyncLifetime
         await _slipway.RunSqlAsync(Company("A1", "First"));
         await using var keeper = await OpenAsync("programme-keeper");
         await keeper.Row("A1").GetByRole(AriaRole.Button).ClickAsync();
-        await _slipway.RunSqlAsync("""UPDATE "app-trade-permits".company SET name = 'Theirs', _version = 2""");
+        await _slipway.RunSqlAsync("""UPDATE "app-permits".company SET name = 'Theirs', _version = 2""");
 
         await keeper.SaveAsync(("Name", "Mine"));
 
@@ -159,5 +159,5 @@ public sealed class CompaniesTests : IAsyncLifetime
         OpenPage.WithRoleAsync(slipway ?? _slipway, account, language);
 
     private static string Company(string code, string name) =>
-        $"""INSERT INTO "app-trade-permits".company VALUES (gen_random_uuid(), 1, '{code}', '{name}');""";
+        $"""INSERT INTO "app-permits".company VALUES (gen_random_uuid(), 1, '{code}', '{name}');""";
 }

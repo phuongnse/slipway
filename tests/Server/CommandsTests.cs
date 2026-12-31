@@ -54,7 +54,7 @@ public sealed class CommandsTests : IAsyncLifetime
     public async Task A_role_that_the_application_no_longer_has_can_be_taken()
     {
         await KnowAsync("a");
-        await _slipway.RunSqlAsync("INSERT INTO slipway.person_role SELECT id, 'trade-permits', 'stranger' FROM slipway.person");
+        await _slipway.RunSqlAsync("INSERT INTO slipway.person_role SELECT id, 'permits', 'stranger' FROM slipway.person");
 
         await DoneAsync("take", "stranger", "a");
 
