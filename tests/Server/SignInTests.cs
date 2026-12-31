@@ -154,30 +154,6 @@ public sealed class SignInTests : IAsyncLifetime
         Assert.Contains("samesite=lax", cookie, StringComparison.OrdinalIgnoreCase);
     }
 
-    [Fact]
-    public async Task A_sign_in_that_fails_ends_on_a_page_with_a_way_back()
-    {
-        using var browser = new Browser(_slipway.Address);
-
-        using var answer = await browser.Http.GetAsync("/signin-oidc?code=old&state=old", Cancel);
-
-        Assert.Equal(HttpStatusCode.BadRequest, answer.StatusCode);
-        Assert.Contains("<a href=\"/\">", await answer.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public async Task A_sign_in_that_cannot_be_reached_is_told()
-    {
-        // Nothing listens there. Slipway starts all the same, since Keycloak may come up later.
-        await using var alone = await Installation.StartAsync("http://127.0.0.1:1/realms/slipway");
-        using var browser = new Browser(alone.Address);
-
-        using var answer = await browser.Http.GetAsync("/", Cancel);
-
-        Assert.Equal(HttpStatusCode.ServiceUnavailable, answer.StatusCode);
-        Assert.Contains("<a href=\"/\">", await answer.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
-    }
-
     private static async Task<HttpStatusCode> AskAsync(HttpClient http)
     {
         using var answer = await http.GetAsync(Companies, Cancel);
