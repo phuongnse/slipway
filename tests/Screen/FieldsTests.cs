@@ -25,7 +25,7 @@ public sealed class FieldsTests : IAsyncLifetime
     public async Task A_number_and_a_choice_are_entered_and_shown()
     {
         await using var keeper = await OpenAsync();
-        await OpenFormAsync(keeper, "Add");
+        await keeper.Button("Add").ClickAsync();
 
         await ChooseAsync(keeper, "Direction", "Export");
         await keeper.SaveAsync(("Name", "First"), ("Days", "1234"));
@@ -40,7 +40,7 @@ public sealed class FieldsTests : IAsyncLifetime
     public async Task What_is_wrong_with_a_number_or_a_choice_stands_under_its_field()
     {
         await using var keeper = await OpenAsync();
-        await OpenFormAsync(keeper, "Add");
+        await keeper.Button("Add").ClickAsync();
         var direction = keeper.Dialog.GetByLabel("Direction");
         var days = keeper.Dialog.GetByLabel("Days");
         await Expect(direction).ToHaveAttributeAsync("aria-required", "true");
@@ -74,7 +74,7 @@ public sealed class FieldsTests : IAsyncLifetime
     {
         await _slipway.RunSqlAsync(Company("import", 7));
         await using var keeper = await OpenAsync();
-        await OpenFormAsync(keeper, "Change");
+        await keeper.Button("Change").ClickAsync();
         await Expect(keeper.Dialog.GetByTitle("Small")).ToBeVisibleAsync();
 
         await keeper.Dialog.GetByLabel("Size").HoverAsync(new() { Force = true });
@@ -90,7 +90,7 @@ public sealed class FieldsTests : IAsyncLifetime
     {
         await _slipway.RunSqlAsync(Company("import", 7));
         await using var keeper = await OpenAsync();
-        await OpenFormAsync(keeper, "Change");
+        await keeper.Button("Change").ClickAsync();
         await ChooseAsync(keeper, "Direction", "Export");
         await _slipway.RunSqlAsync("""UPDATE "app-permits".company SET days = 8, _version = 2""");
 
@@ -102,13 +102,6 @@ public sealed class FieldsTests : IAsyncLifetime
     }
 
     private Task<OpenPage> OpenAsync() => OpenPage.WithRoleAsync(_slipway, "programme-keeper");
-
-    /// <summary>Opens the form and waits until it takes the focus, which would close a list that is open already.</summary>
-    private static async Task OpenFormAsync(OpenPage page, string button)
-    {
-        await page.Button(button).ClickAsync();
-        await Expect(page.Dialog.GetByLabel("Name")).ToBeFocusedAsync();
-    }
 
     private static async Task ChooseAsync(OpenPage page, string field, string choice)
     {

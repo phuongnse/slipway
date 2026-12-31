@@ -109,7 +109,12 @@ export function RecordForm({
       mask={{ closable: false }}
       keyboard={false}
       onCancel={close}
-      afterOpenChange={(open) => open && form.focusField(fields[0]!.name)}
+      afterOpenChange={(open) => {
+        // Whoever was faster than the form is in a field already, and what they type has to stay there.
+        if (open && !document.getElementById(id)?.contains(document.activeElement)) {
+          form.focusField(fields[0]!.name)
+        }
+      }}
     >
       <Flex vertical gap="middle">
         {problem && <Alert type="error" title={words.failed[problem.reason]} />}
