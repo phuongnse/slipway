@@ -64,7 +64,8 @@ export function Look({ language, own, children }: { language: string; own?: stri
             bodyBg: '#ffffff',
             // Lower, which leaves more room for records.
             headerHeight: 52,
-            // The name of the site begins at the same edge as the words of the menu.
+            // As much space at the sides as the page below has: the button at the right ends where the tables end,
+            // and on a narrow screen the bar and the page begin at the same edge.
             headerPadding: '0 24px',
           },
           Table: {
