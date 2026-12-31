@@ -83,10 +83,24 @@ public sealed class ApplicationFolderTests : IDisposable
     [Fact]
     public void An_application_is_what_its_files_say()
     {
-        var (application, problems) = ApplicationFolder.Read(Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits"));
+        var (application, problems) = Read(new(_files)
+        {
+            [Company] = """
+                {
+                  "label": { "vi": "Doanh nghiệp", "en": "Company" },
+                  "fields": [
+                    { "name": "code", "label": { "vi": "Mã số", "en": "Code" }, "type": "text", "required": true, "unique": true, "maxLength": 20 },
+                    { "name": "name", "label": { "vi": "Tên", "en": "Name" }, "type": "text", "required": true, "maxLength": 200 }
+                  ]
+                }
+                """,
+            [Companies] = """{ "label": { "vi": "Doanh nghiệp", "en": "Companies" }, "content": [{ "show": "table", "of": "company", "actions": ["create", "update"] }] }""",
+            [Office] = """{ "label": { "vi": "Văn phòng", "en": "Office" }, "pages": ["companies"] }""",
+            [Officer] = """{ "records": [{ "entity": "company", "may": ["read", "create", "update"] }] }""",
+        });
 
         Assert.Empty(problems);
-        Assert.Equal("trade-permits", application!.Name);
+        Assert.Equal("permits", application!.Name);
         Assert.Equal(["vi", "en"], application.Languages);
         var company = Assert.Single(application.Entities);
         Assert.Equal("company", company.Key);
@@ -98,10 +112,9 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal("company", table.Of);
         Assert.Equal([RecordAction.Create, RecordAction.Update], table.Actions);
         var office = Assert.Single(application.Sites);
-        Assert.Equal(("office", "Văn phòng", null), (office.Key, office.Value.Label["vi"], office.Value.Theme));
+        Assert.Equal(("office", "Văn phòng"), (office.Key, office.Value.Label["vi"]));
         Assert.Equal(["companies"], office.Value.Pages);
-        Assert.Equal([RecordAction.Read], Assert.Single(application.Roles["officer"].Records).May);
-        Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["programme-keeper"].Records).May);
+        Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["officer"].Records).May);
     }
 
     [Fact]

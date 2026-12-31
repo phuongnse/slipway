@@ -1,0 +1,20 @@
+{
+  "label": { "vi": "Doanh nghiệp", "en": "Company" },
+  "fields": [
+    {
+      "name": "code",
+      "label": { "vi": "Mã số", "en": "Code" },
+      "type": "text",
+      "required": true,
+      "unique": true,
+      "maxLength": 20
+    },
+    {
+      "name": "name",
+      "label": { "vi": "Tên", "en": "Name" },
+      "type": "text",
+      "required": true,
+      "maxLength": 200
+    }
+  ]
+}

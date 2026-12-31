@@ -1,0 +1,4 @@
+{
+  "label": { "vi": "Doanh nghiệp", "en": "Companies" },
+  "content": [{ "show": "table", "of": "company", "actions": ["create", "update"] }]
+}

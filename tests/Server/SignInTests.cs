@@ -5,7 +5,7 @@ namespace Slipway.Tests.Server;
 
 public sealed class SignInTests : IAsyncLifetime
 {
-    private const string Companies = "/api/trade-permits/records/company";
+    private const string Companies = "/api/permits/records/company";
 
     private Installation _slipway = null!;
 

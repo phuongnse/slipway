@@ -7,8 +7,8 @@ namespace Slipway.Tests.Server;
 
 public sealed partial class SiteTests : IAsyncLifetime
 {
-    private const string Office = "/api/trade-permits/sites/office";
-    private const string Companies = "/trade-permits/office/companies";
+    private const string Office = "/api/permits/sites/office";
+    private const string Companies = "/permits/office/companies";
 
     private Installation _slipway = null!;
 
@@ -97,8 +97,8 @@ public sealed partial class SiteTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/trade-permits/shop")]
-    [InlineData("/trade-permits/office/products")]
+    [InlineData("/permits/shop")]
+    [InlineData("/permits/office/products")]
     [InlineData("/other/office/companies")]
     public async Task A_page_that_does_not_exist_is_not_found(string address)
     {

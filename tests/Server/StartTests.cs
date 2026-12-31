@@ -24,6 +24,17 @@ public class StartTests
         }
     }
 
+    /// <summary>The sample is the application that proves the platform, so it must be read and run. Its content is not compared here, since it may grow.</summary>
+    [Fact]
+    public async Task The_sample_starts()
+    {
+        var sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+        var database = await Postgres.NewDatabaseAsync();
+
+        await using var app = await SlipwayServer.BuildAsync(Installation.Settings(database, "http://127.0.0.1:1", sample));
+        await app.StartAsync(TestContext.Current.CancellationToken);
+    }
+
     [Fact]
     public async Task Every_setting_that_is_missing_is_told_at_once()
     {

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
@@ -7,10 +8,10 @@ using Slipway.Server;
 
 namespace Slipway.Tests.Server;
 
-/// <summary>A Slipway that runs the sample, or one that differs from it in some files, with a database of its own, as somebody starts it.</summary>
+/// <summary>A Slipway that runs the small application of the tests, or one that differs from it in some files, with a database of its own, as somebody starts it.</summary>
 internal sealed class Installation : IAsyncDisposable
 {
-    private static readonly string _sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+    private static readonly string _permits = PermitsFolder();
 
     private readonly WebApplication _app;
     private readonly string _database;
@@ -26,11 +27,11 @@ internal sealed class Installation : IAsyncDisposable
     public Uri Address => new(_app.Urls.Single());
 
     public static string[] Settings(string database, string signIn, string? application = null) =>
-        ["--urls", "http://127.0.0.1:0", "--application", application ?? _sample, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying"];
+        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying"];
 
     public static async Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes)
     {
-        var application = changes.Length == 0 ? _sample : CopySample(changes);
+        var application = changes.Length == 0 ? _permits : CopyWith(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
         var app = await SlipwayServer.BuildAsync(Settings(database, keycloak, application));
@@ -100,18 +101,21 @@ internal sealed class Installation : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
-        if (_application != _sample)
+        if (_application != _permits)
         {
             Directory.Delete(_application, recursive: true);
         }
     }
 
-    private static string CopySample((string File, string Content)[] changes)
+    /// <summary>The small application of the tests, next to this file, so that it is read from the repository and not from the output.</summary>
+    private static string PermitsFolder([CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here)!, "permits");
+
+    private static string CopyWith((string File, string Content)[] changes)
     {
         var copy = Directory.CreateTempSubdirectory("slipway-").FullName;
-        foreach (var file in Directory.EnumerateFiles(_sample, "*", SearchOption.AllDirectories))
+        foreach (var file in Directory.EnumerateFiles(_permits, "*", SearchOption.AllDirectories))
         {
-            var to = Path.Combine(copy, Path.GetRelativePath(_sample, file));
+            var to = Path.Combine(copy, Path.GetRelativePath(_permits, file));
             Directory.CreateDirectory(Path.GetDirectoryName(to)!);
             File.Copy(file, to);
         }
