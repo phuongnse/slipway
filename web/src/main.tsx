@@ -2,11 +2,12 @@ import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Site } from './Site'
 
-// The address is /application/site/page. Somebody who has no site stays at /.
-const [application, site, page] = location.pathname.split('/').slice(1).filter(Boolean)
+// The address is /application/site/page, and for one record it goes on with its id, or with "new" for one to be added.
+// After the id can stand "change". Somebody who has no site stays at /.
+const [application, site, page, record, change] = location.pathname.split('/').slice(1).filter(Boolean)
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <Site application={application} site={site} page={page} />
+    <Site application={application} site={site} page={page} record={record} change={change !== undefined} />
   </StrictMode>,
 )

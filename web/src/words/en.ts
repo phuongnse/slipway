@@ -17,12 +17,22 @@ export interface Words {
   save: string
   cancel: string
   saved: string
+  open: string
+  addRow: string
+  removeRow: string
+  /** Says to somebody who cannot see it in which row something is, counted from 1. */
+  inRow: (what: string, row: number) => string
+  noRow: string
+  tooManyRows: (most: number) => string
+  youRemoved: string
+  theyRemoved: string
   youEntered: (value: string) => string
   typeToSearch: string
   searching: string
   nothingFound: string
   range: (from: number, to: number, total: number) => string
-  wrong: Record<FieldProblemCode, (field: FieldView) => string>
+  /** Of a field. Rows can be too many, and a field cannot. */
+  wrong: Record<Exclude<FieldProblemCode, 'tooMany'>, (field: FieldView) => string>
   failed: Record<Reason, string>
 }
 
@@ -38,6 +48,14 @@ export const en: Words = {
   save: 'Save',
   cancel: 'Cancel',
   saved: 'Saved',
+  open: 'Open',
+  addRow: 'Add a row',
+  removeRow: 'Remove',
+  inRow: (what, row) => `${what}, row ${row}`,
+  noRow: 'Add at least one row.',
+  tooManyRows: (most) => `There can be at most ${most} rows.`,
+  youRemoved: 'You removed this row.',
+  theyRemoved: 'Somebody else removed this row, which you changed.',
   youEntered: (value) => (value ? `You entered: ${value}` : 'You left this empty.'),
   typeToSearch: 'Type to search',
   searching: 'Searching…',
@@ -53,6 +71,7 @@ export const en: Words = {
     notAChoice: () => 'This can no longer be chosen. Load the page again.',
     notARecord: () => 'This is no longer there. Choose another one.',
     taken: () => 'This is taken already.',
+    repeated: () => 'Another row has this already.',
   },
   failed: {
     notAllowed: 'You may not do this.',

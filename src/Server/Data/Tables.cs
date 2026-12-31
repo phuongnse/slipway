@@ -11,8 +11,9 @@ namespace Slipway.Server.Data;
 internal sealed class Tables(Application application, Sql sql, NpgsqlConnection connection)
 {
     private readonly List<Problem> _problems = [];
+    private readonly List<KeptTable> _wanted = [.. KeptTable.Of(application)];
 
-    /// <returns>The field behind each unique rule, by the name that the rule has in the database, or everything that does not fit.</returns>
+    /// <returns>The field behind each unique rule of an entity, by the name that the rule has in the database, or everything that does not fit.</returns>
     public async Task<(IReadOnlyDictionary<string, string> Unique, IReadOnlyList<Problem> Problems)> FitAsync(CancellationToken cancel)
     {
         // It is committed only when there is no problem. Until then nobody sees what was changed, and otherwise nobody ever does.
@@ -23,16 +24,16 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         var there = await ReadColumnsAsync(cancel);
         var rules = await ReadRulesAsync(cancel);
         FindWhatIsGone(there);
-        foreach (var (name, entity) in application.Entities)
+        foreach (var table in _wanted)
         {
-            FindOtherTypes(name, entity, there.GetValueOrDefault(name));
-            await AddColumnsAsync(name, entity, there.GetValueOrDefault(name), cancel);
+            FindOtherTypes(table, there.GetValueOrDefault(table.Name));
+            await AddColumnsAsync(table, there.GetValueOrDefault(table.Name), cancel);
         }
 
         // Only now, since a rule can name the table of another entity.
-        foreach (var (name, entity) in application.Entities)
+        foreach (var table in _wanted)
         {
-            await FitRulesAsync(name, entity, there.GetValueOrDefault(name), rules, cancel);
+            await FitRulesAsync(table, there.GetValueOrDefault(table.Name), rules, cancel);
         }
 
         if (_problems.Count > 0)
@@ -50,29 +51,31 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
 
     private void FindWhatIsGone(Dictionary<string, Dictionary<string, string>> there)
     {
-        foreach (var (table, columns) in there)
+        foreach (var (name, columns) in there)
         {
-            if (!application.Entities.TryGetValue(table, out var entity))
+            if (_wanted.Find(table => table.Name == name) is not { } table)
             {
-                _problems.Add(new Problem(ProblemCode.Database, FileOf(table), "",
-                    $"The database has a table for \"{table}\", and the application no longer has it. Bring it back, or remove the table {sql.Table(table)} yourself."));
+                // Before the dot stands the entity whose rows they are, and that one can still be there.
+                var entity = name.Split('.')[0];
+                _problems.Add(new Problem(ProblemCode.Database, FileOf(entity), name != entity && application.Entities.ContainsKey(entity) ? "/rows" : "",
+                    $"The database has a table for \"{name}\", and the application no longer has it. Bring it back, or remove the table {sql.Table(name)} yourself."));
                 continue;
             }
 
-            foreach (var column in columns.Keys.Except(entity.Fields.Select(field => field.Name)).Order(StringComparer.Ordinal))
+            foreach (var column in columns.Keys.Except(table.Fields.Select(field => field.Name)).Order(StringComparer.Ordinal))
             {
-                _problems.Add(new Problem(ProblemCode.Database, FileOf(table), "/fields",
-                    $"The database has a \"{column}\" for each record, and the application no longer has it. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(table)} yourself."));
+                _problems.Add(new Problem(ProblemCode.Database, FileOf(table.Entity), $"{table.Place}/fields",
+                    $"The database has a \"{column}\" for each {(table.IsOfRows ? "row" : "record")}, and the application no longer has it. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(name)} yourself."));
             }
         }
     }
 
-    private void FindOtherTypes(string name, Entity entity, Dictionary<string, string>? columns)
+    private void FindOtherTypes(KeptTable table, Dictionary<string, string>? columns)
     {
-        foreach (var (index, field) in entity.Fields.Index().Where(field => !Fits(field.Item, columns)))
+        foreach (var (index, field) in table.Fields.Index().Where(field => !Fits(field.Item, columns)))
         {
-            _problems.Add(new Problem(ProblemCode.Database, FileOf(name), $"/fields/{index}/type",
-                $"The database keeps \"{field.Name}\" as {columns![field.Name]}, and this type needs {TypeOf(field.Type)}. Take the change back, or remove the column {Sql.Column(field.Name)} of {sql.Table(name)} yourself."));
+            _problems.Add(new Problem(ProblemCode.Database, FileOf(table.Entity), $"{table.Place}/fields/{index}/type",
+                $"The database keeps \"{field.Name}\" as {columns![field.Name]}, and this type needs {TypeOf(field.Type)}. Take the change back, or remove the column {Sql.Column(field.Name)} of {sql.Table(table.Name)} yourself."));
         }
     }
 
@@ -80,39 +83,44 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
     private static bool Fits(Field field, Dictionary<string, string>? columns) =>
         columns?.GetValueOrDefault(field.Name) is not { } type || type == TypeOf(field.Type);
 
-    private async Task AddColumnsAsync(string name, Entity entity, Dictionary<string, string>? columns, CancellationToken cancel)
+    private async Task AddColumnsAsync(KeptTable table, Dictionary<string, string>? columns, CancellationToken cancel)
     {
         if (columns is null)
         {
-            await RunAsync($"CREATE TABLE {sql.Table(name)} ({Sql.Id} uuid PRIMARY KEY, {Sql.Version} bigint NOT NULL)", cancel);
+            // The last of it for rows is also what finds those of a record, in their order.
+            var own = table.IsOfRows
+                ? $"{Sql.Record} uuid NOT NULL REFERENCES {sql.Table(table.Entity)}, {Sql.Position} integer NOT NULL, UNIQUE ({Sql.Record}, {Sql.Position})"
+                : $"{Sql.Version} bigint NOT NULL";
+            await RunAsync($"CREATE TABLE {sql.Table(table.Name)} ({Sql.Id} uuid PRIMARY KEY, {own})", cancel);
         }
 
-        foreach (var field in entity.Fields.Where(field => columns?.ContainsKey(field.Name) != true))
+        foreach (var field in table.Fields.Where(field => columns?.ContainsKey(field.Name) != true))
         {
-            await RunAsync($"ALTER TABLE {sql.Table(name)} ADD COLUMN {Sql.Column(field.Name)} {TypeOf(field.Type)}", cancel);
+            await RunAsync($"ALTER TABLE {sql.Table(table.Name)} ADD COLUMN {Sql.Column(field.Name)} {TypeOf(field.Type)}", cancel);
         }
     }
 
     private async Task FitRulesAsync(
-        string name, Entity entity, Dictionary<string, string>? columns, Dictionary<(string Table, string Rule), string> there, CancellationToken cancel)
+        KeptTable kept, Dictionary<string, string>? columns, Dictionary<(string Table, string Rule), string> there, CancellationToken cancel)
     {
-        var table = sql.Table(name);
+        var table = sql.Table(kept.Name);
         // A rule cannot even be asked about when the column has another type.
-        var wanted = entity.Fields.Index().Where(field => Fits(field.Item, columns)).SelectMany(field => Rule.Of(field.Item, sql, name).Select(rule => (Place: $"/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
-        foreach (var ((_, rule), given) in there.Where(rule => rule.Key.Table == name && wanted.All(own => own.Rule.Name != rule.Key.Rule)))
+        var wanted = kept.Fields.Index().Where(field => Fits(field.Item, columns))
+            .SelectMany(field => Rule.Of(field.Item, sql, kept).Select(rule => (Place: $"{kept.Place}/fields/{field.Index}", Field: field.Item.Name, Rule: rule))).ToList();
+        foreach (var ((_, rule), given) in there.Where(rule => rule.Key.Table == kept.Name && wanted.All(own => own.Rule.Name != rule.Key.Rule)))
         {
             await RunAsync($"ALTER TABLE {table} DROP CONSTRAINT \"{given}\"", cancel);
         }
 
-        foreach (var (place, field, rule) in wanted.Where(own => !there.ContainsKey((name, own.Rule.Name))))
+        foreach (var (place, field, rule) in wanted.Where(own => !there.ContainsKey((kept.Name, own.Rule.Name))))
         {
             // What is found now is still true when the rule is added.
             await RunAsync($"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE", cancel);
             await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table} WHERE {rule.Broken}", connection);
             if (await command.ExecuteScalarAsync(cancel) is long and > 0 and var count)
             {
-                _problems.Add(new Problem(ProblemCode.Database, FileOf(name), place,
-                    $"The database has records that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct those records, then set it again."));
+                _problems.Add(new Problem(ProblemCode.Database, FileOf(kept.Entity), place,
+                    $"The database has {(kept.IsOfRows ? "rows" : "records")} that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct them, then set it again."));
             }
             else if (_problems.Count == 0)
             {
@@ -122,17 +130,18 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         }
     }
 
-    /// <summary>The rules that the database holds, each with the name that it has there.</summary>
+    /// <summary>The rules of fields that the database holds, each with the name that it has there.</summary>
     private async Task<Dictionary<(string Table, string Rule), string>> ReadRulesAsync(CancellationToken cancel)
     {
         var rules = new Dictionary<(string, string), string>();
+        // The field stands last in a rule of more than one column. What a table has beside its fields begins with "_".
         await using var command = new NpgsqlCommand(
             $"""
             SELECT own.relname, rule.conname, CASE rule.contype WHEN 'u' THEN field.attname END
             FROM pg_constraint rule
             JOIN pg_class own ON own.oid = rule.conrelid
-            JOIN pg_attribute field ON field.attrelid = own.oid AND field.attnum = rule.conkey[1]
-            WHERE own.relnamespace = '{sql.Schema}'::regnamespace AND rule.contype IN ('c', 'u', 'f')
+            JOIN pg_attribute field ON field.attrelid = own.oid AND field.attnum = rule.conkey[cardinality(rule.conkey)]
+            WHERE own.relnamespace = '{sql.Schema}'::regnamespace AND rule.contype IN ('c', 'u', 'f') AND left(field.attname, 1) <> '_'
             """, connection);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         while (await reader.ReadAsync(cancel))
@@ -144,7 +153,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
         return rules;
     }
 
-    /// <summary>The columns of each table and their types, without the two that every table has.</summary>
+    /// <summary>The columns of the fields of each table and their types.</summary>
     private async Task<Dictionary<string, Dictionary<string, string>>> ReadColumnsAsync(CancellationToken cancel)
     {
         var tables = new Dictionary<string, Dictionary<string, string>>();
@@ -164,7 +173,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
                 tables[table] = columns = [];
             }
 
-            if (reader.GetString(1) is not (Sql.Id or Sql.Version) and var column)
+            if (reader.GetString(1) is var column && !column.StartsWith('_'))
             {
                 columns.Add(column, reader.GetString(2));
             }

@@ -74,8 +74,8 @@ public sealed class HistoryTests : IAsyncLifetime
         var made = await CreateAsync(("code", "A1"), ("name", "First"));
 
         // The database knows nobody with this id, and refuses an entry that names them.
-        await Assert.ThrowsAsync<PostgresException>(() => _records.CreateAsync(_stranger, "company", Companies.Entered(("code", "B2"), ("name", "Second")), Cancel));
-        await Assert.ThrowsAsync<PostgresException>(() => _records.UpdateAsync(_stranger, "company", made, Companies.Entered(("name", "Second")), Cancel));
+        await Assert.ThrowsAsync<PostgresException>(() => _records.CreateAsync(_stranger, "company", Companies.Record(("code", "B2"), ("name", "Second")), Cancel));
+        await Assert.ThrowsAsync<PostgresException>(() => _records.UpdateAsync(_stranger, "company", made, Companies.Record(("name", "Second")), Cancel));
 
         var record = Assert.Single((await _records.ListAsync(Companies.Person("reader"), "company", cancel: Cancel)).Records);
         Assert.Equal((made, "First"), (record.Version, record.Values["name"]));
@@ -113,10 +113,10 @@ public sealed class HistoryTests : IAsyncLifetime
         Assert.Equal(["""5 {"name": {"new": "Second", "old": "First"}}"""], await EntriesAsync());
     }
 
-    private Task<RecordVersion> CreateAsync(params (string Field, string? Value)[] values) => _records.CreateAsync(_writer, "company", Companies.Entered(values), Cancel);
+    private Task<RecordVersion> CreateAsync(params (string Field, string? Value)[] values) => _records.CreateAsync(_writer, "company", Companies.Record(values), Cancel);
 
     private Task<RecordVersion> UpdateAsync(RecordVersion seen, params (string Field, string? Value)[] values) =>
-        _records.UpdateAsync(_writer, "company", seen, Companies.Entered(values), Cancel);
+        _records.UpdateAsync(_writer, "company", seen, Companies.Record(values), Cancel);
 
     private Task<IReadOnlyList<string>> EntriesAsync() => Postgres.ReadAsync(_database, "SELECT version || ' ' || changes FROM slipway.history ORDER BY version");
 }

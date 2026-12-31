@@ -35,7 +35,7 @@ public sealed class RecordsApiTests : IAsyncLifetime
 
         (status, var changed) = await SendAsync(HttpMethod.Patch, $"{Companies}/{id}", """{ "version": 1, "values": { "name": "Second" } }""");
         Assert.Equal((HttpStatusCode.OK, 2), (status, changed.GetProperty("version").GetInt32()));
-        Assert.Equal($$$"""{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"},"references":{}}""", await _keeper.Http.GetStringAsync($"{Companies}/{id}", Cancel));
+        Assert.Equal($$$"""{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"},"references":{},"title":"","rows":{}}""", await _keeper.Http.GetStringAsync($"{Companies}/{id}", Cancel));
 
         var listed = await _keeper.Http.GetStringAsync(Companies, Cancel);
         Assert.Equal($$$"""{"records":[{"id":"{{{id}}}","version":2,"values":{"code":"A1","name":"Second"},"references":{}}],"total":1,"pageSize":50}""", listed);

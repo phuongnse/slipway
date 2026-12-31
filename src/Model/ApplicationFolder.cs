@@ -17,6 +17,9 @@ public static partial class ApplicationFolder
     // a field and " max -9007199254740991".
     private const int LongestName = 40;
 
+    // Their table is called after the entity and them, with a dot between.
+    private const int LongestRowsName = 20;
+
     // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
     private const int LongestUnique = 500;
 
@@ -97,6 +100,7 @@ public static partial class ApplicationFolder
                 // Only now, since what is missing or misspelt would make references seem wrong that are not.
                 FindReferencesWithoutName(application);
                 FindReferencesNotToBeRead(application);
+                FindWrongPagesOfRecords(application);
             }
 
             return application;
@@ -130,7 +134,56 @@ public static partial class ApplicationFolder
             }
         }
 
-        private static IEnumerable<string> ReferredTo(Entity entity) => entity.Fields.Select(field => field.To).OfType<string>().Distinct();
+        private void FindWrongPagesOfRecords(Application application)
+        {
+            foreach (var (name, page) in application.Pages)
+            {
+                foreach (var (index, table) in page.Content.Index().Where(part => part.Item is Table).Select(part => (part.Index, (Table)part.Item)))
+                {
+                    if (table.Opens is { } opens && (application.Pages[opens].Content[0] is not SingleRecord record || record.Of != table.Of))
+                    {
+                        Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", $"/content/{index}/opens",
+                            $"The page \"{opens}\" does not show a record of \"{table.Of}\". One that does has {{ \"show\": \"record\", \"of\": \"{table.Of}\" }} in its content."));
+                    }
+
+                    if (table.Actions.Count > 0 && application.Entities[table.Of].Rows.Count > 0)
+                    {
+                        Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", $"/content/{index}/actions",
+                            $"Records of \"{table.Of}\" have rows, which need a page of their own to be entered on. Let the table open one with \"opens\", and put the actions there."));
+                    }
+                }
+            }
+
+            foreach (var (name, site) in application.Sites)
+            {
+                foreach (var (index, page) in site.Pages.Index().Where(page => ShowsRecord(application, page.Item)))
+                {
+                    Problems.Add(new Problem(ProblemCode.Value, $"sites/{name}.json", $"/pages/{index}",
+                        $"The page \"{page}\" shows one record, and a menu cannot say which. Name the page with the table that opens it."));
+                }
+            }
+
+            var opened = application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().Select(table => table.Opens).ToHashSet();
+            foreach (var name in application.Pages.Keys.Where(name => ShowsRecord(application, name)))
+            {
+                if (!opened.Contains(name))
+                {
+                    Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "", $"Nobody gets to this page. A table opens it with \"opens\": \"{name}\"."));
+                }
+
+                var entity = application.Pages[name].Content[0].Of;
+                if (application.Entities[entity].ShownBy.Count == 0)
+                {
+                    Problems.Add(new Problem(ProblemCode.Missing, $"entities/{entity}.json", "",
+                        $"\"shownBy\" is missing here. The page \"{name}\" shows one of these records, and needs a title. It lists the fields to show, such as [\"code\", \"name\"]."));
+                }
+            }
+        }
+
+        private static bool ShowsRecord(Application application, string page) => application.Pages[page].Content[0] is SingleRecord;
+
+        private static IEnumerable<string> ReferredTo(Entity entity) =>
+            entity.Fields.Concat(entity.Rows.SelectMany(rows => rows.Fields)).Select(field => field.To).OfType<string>().Distinct();
 
         private static bool IsKnown(string file) =>
             file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/" or "sites/";
@@ -175,8 +228,23 @@ public static partial class ApplicationFolder
         {
             var names = new HashSet<string>();
             var label = entity.Required("label", Label, _noLabel);
-            var fields = entity.Required("fields", fields => fields.List(field => Field(field, names)), []);
-            return new Entity(label, fields, entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []));
+            var fields = entity.Required("fields", fields => fields.List(field => Field(field, names, ofRows: false)), []);
+            return new Entity(
+                label,
+                fields,
+                entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []),
+                entity.Optional("rows", rows => rows.List(kind => Rows(kind, names)), []));
+        });
+
+        /// <param name="names">Those of the fields of the entity and of its other rows.</param>
+        private RowKind Rows(JsonPlace place, HashSet<string> names) => place.Object(rows =>
+        {
+            var own = new HashSet<string>();
+            return new RowKind(
+                rows.Required("name", name => Named(name, "kind of rows", names, LongestRowsName), ""),
+                rows.Required("label", Label, _noLabel),
+                rows.Required("fields", fields => fields.List(field => Field(field, own, ofRows: true)), []),
+                rows.Optional("required", required => required.YesOrNo(), false));
         });
 
         private IReadOnlyList<string> ShownBy(JsonPlace place, IReadOnlyList<Field> fields)
@@ -200,11 +268,11 @@ public static partial class ApplicationFolder
             return names;
         }
 
-        private Field Field(JsonPlace place, HashSet<string> names) => place.Object(properties =>
+        private Field Field(JsonPlace place, HashSet<string> names, bool ofRows) => place.Object(properties =>
         {
             var name = properties.Required("name", name => FieldName(name, names), "");
             var label = properties.Required("label", Label, _noLabel);
-            var type = properties.Required("type", Type, null);
+            var type = properties.Required("type", type => Type(type, ofRows), null);
             var field = new Field(
                 name,
                 label,
@@ -269,10 +337,15 @@ public static partial class ApplicationFolder
             return format;
         }
 
-        private FieldType? Type(JsonPlace place)
+        private FieldType? Type(JsonPlace place, bool ofRows)
         {
             var before = Problems.Count;
             var type = place.OneOf<FieldType>(_types);
+            if (ofRows && type == FieldType.AutoNumber)
+            {
+                place.Say(ProblemCode.Value, "Slipway gives numbers to records only, not to their rows.");
+            }
+
             return Problems.Count == before ? type : null;
         }
 
@@ -296,16 +369,16 @@ public static partial class ApplicationFolder
         }
 
         /// <summary>Reads a name inside a file, which nothing beside it may have too.</summary>
-        private static string Named(JsonPlace place, string what, HashSet<string> names)
+        private static string Named(JsonPlace place, string what, HashSet<string> names, int longest = LongestName)
         {
             var name = place.Text();
-            if (name.Length > 0 && (name.Length > LongestName || !InnerName().IsMatch(name)))
+            if (name.Length > 0 && (name.Length > longest || !InnerName().IsMatch(name)))
             {
-                place.Say(ProblemCode.Value, $"The name of a {what} begins with a small letter and has only letters and digits, such as validFrom, and at most {LongestName} of them.");
+                place.Say(ProblemCode.Value, $"The name of a {what} begins with a small letter and has only letters and digits, such as validFrom, and at most {longest} of them.");
             }
             else if (name.Length > 0 && !names.Add(name))
             {
-                place.Say(ProblemCode.Twice, $"Another {what} is called \"{name}\" already.");
+                place.Say(ProblemCode.Twice, $"Something else here is called \"{name}\" already.");
             }
 
             return name;
@@ -313,14 +386,34 @@ public static partial class ApplicationFolder
 
         private Page Page(JsonPlace file) => file.Object(page => new Page(
             page.Required("label", Label, _noLabel),
-            page.Required("content", content => content.List(Table), [])));
+            page.Required("content", content =>
+            {
+                var parts = content.List(Part);
+                if (parts.Count > 1 && parts.Any(part => part is SingleRecord))
+                {
+                    content.Say(ProblemCode.Value, "A page that shows a record has nothing else on it.");
+                }
 
-        private Table Table(JsonPlace part) => part.Object(table =>
+                return parts;
+            }, [])));
+
+        private Part Part(JsonPlace place) => place.Object<Part>(part =>
         {
-            table.Required("show", show => show.OneOf(("table", true)), true);
-            return new Table(
-                table.Required("of", EntityOf, ""),
-                table.Optional("actions", actions => actions.Set(action => action.OneOf(("create", RecordAction.Create), ("update", RecordAction.Update))), []));
+            var isRecord = part.Required("show", show => show.OneOf(("table", false), ("record", true)), false);
+            var of = part.Required("of", EntityOf, "");
+            var actions = part.Optional("actions", actions => actions.Set(action => action.OneOf(("create", RecordAction.Create), ("update", RecordAction.Update))), []);
+            if (isRecord)
+            {
+                return new SingleRecord(of, actions);
+            }
+
+            var opens = part.Optional<string?>("opens", PageOf, null);
+            if (opens is not null && actions.Count > 0)
+            {
+                place.Say(ProblemCode.Value, "A table that opens a page has no \"actions\". Those of that page count.");
+            }
+
+            return new Table(of, actions, opens);
         });
 
         private Role Role(JsonPlace file) => file.Object(role => new Role(role.Required("records", records => records.List(record => record.Object(grant => new Grant(

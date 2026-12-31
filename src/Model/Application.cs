@@ -18,11 +18,32 @@ public sealed record Application(
     /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
     public bool May(IEnumerable<string> roles, RecordAction action, string entity) =>
         roles.Any(name => Roles.TryGetValue(name, out var role) && role.Records.Any(grant => grant.Entity == entity && grant.May.Contains(action)));
+
+    /// <summary>What can be done with the records of a table: there, or on the page that it opens.</summary>
+    public IReadOnlyList<RecordAction> ActionsOf(Table table) => table.Opens is { } page ? Pages[page].Content[0].Actions : table.Actions;
+
+    /// <summary>The pages of single records that the tables of a site open. They are no part of its menu.</summary>
+    public IEnumerable<string> OpenedFrom(Site site) =>
+        site.Pages.SelectMany(name => Pages[name].Content).OfType<Table>().Select(table => table.Opens).OfType<string>().Distinct();
 }
 
 /// <summary>A kind of record. A label has one text for each language of the application.</summary>
-/// <param name="ShownBy">The fields by which people know one of its records where another refers to it, and none when nothing does.</param>
-public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy);
+/// <param name="ShownBy">
+/// The fields by which people know one of its records, where another refers to it and as the title of its page. None when
+/// neither is so.
+/// </param>
+/// <param name="Rows">The parts of a record that repeat, such as the products of an order.</param>
+public sealed record Entity(
+    IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy, IReadOnlyList<RowKind> Rows);
+
+/// <summary>
+/// A kind of rows that each record of an entity has. They belong to their record: whoever may see or change that may do
+/// so with them, they are saved together with it, and nothing else refers to one.
+/// </summary>
+/// <param name="Name">No field and no other rows of the entity have it.</param>
+/// <param name="Fields">Slipway gives none of them itself. One that is unique has each value once within a record.</param>
+/// <param name="Required">Whether a record needs at least one.</param>
+public sealed record RowKind(string Name, IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, bool Required);
 
 /// <param name="MaxLength">How many characters a text may have, or null when that is not limited.</param>
 /// <param name="Min">The smallest whole number that it can be. Only a field for one has this and the next, and it always has both.</param>
@@ -65,10 +86,18 @@ public enum FieldType
 }
 
 /// <summary>What is on a page, the most important first. It never says where something stands.</summary>
-public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Table> Content);
+public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Part> Content);
 
-/// <summary>The records of an entity, and what can be done with them there.</summary>
-public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions);
+/// <param name="Of">The entity whose records it shows.</param>
+/// <param name="Actions">What can be done with them there.</param>
+public abstract record Part(string Of, IReadOnlyList<RecordAction> Actions);
+
+/// <summary>The records of an entity.</summary>
+/// <param name="Opens">The page on which one of them is shown, added and changed, or null when there is none. With one, the table has no actions of its own.</param>
+public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens) : Part(Of, Actions);
+
+/// <summary>One record with all its rows. It is alone on its page, which a table opens and no menu has.</summary>
+public sealed record SingleRecord(string Of, IReadOnlyList<RecordAction> Actions) : Part(Of, Actions);
 
 /// <summary>Pages that belong together, in the order of the menu, and how they look. Whoever can use something on one of them can open it.</summary>
 /// <param name="Theme">What is its own in how it looks, or null when it looks as Slipway does by default.</param>

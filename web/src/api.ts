@@ -1,15 +1,17 @@
 import type {
+  Added,
   FieldProblem,
   FoundRecord,
   Listed,
-  ListedRecord,
   RecordVersion,
   Refusal,
   Refused,
+  ShownRecord,
   SiteView,
 } from './server'
 
-export type Values = ListedRecord['values']
+/** What is entered for a record: all of a new one, and of one that is there what is to change. */
+export type Entered = Pick<Added, 'values' | 'rows'>
 export type Order = { sort: string; descending: boolean }
 
 /** Why something was not done: what the server said, or why it said nothing. */
@@ -62,10 +64,10 @@ export function recordsOf(application: string, entity: string) {
     list: ({ sort, descending }: Order, page: number) =>
       ask<Listed>('GET', `${address}?${new URLSearchParams({ sort, descending: `${descending}`, page: `${page}` })}`),
     search: (search: string) => ask<FoundRecord[]>('GET', `${address}/choices?${new URLSearchParams({ search })}`),
-    find: (id: string) => ask<ListedRecord>('GET', `${address}/${id}`),
-    create: (values: Values) => ask<RecordVersion>('POST', address, { values }),
-    update: ({ id, version }: RecordVersion, values: Values) =>
-      ask<RecordVersion>('PATCH', `${address}/${id}`, { version, values }),
+    find: (id: string) => ask<ShownRecord>('GET', `${address}/${id}`),
+    create: (entered: Entered) => ask<RecordVersion>('POST', address, entered),
+    update: ({ id, version }: RecordVersion, entered: Entered) =>
+      ask<RecordVersion>('PATCH', `${address}/${id}`, { version, ...entered }),
   }
 }
 

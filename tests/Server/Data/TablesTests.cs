@@ -215,7 +215,7 @@ public sealed class TablesTests : IAsyncDisposable
         var records = await OpenAsync(await Postgres.NewDatabaseAsync(), Companies.With(Companies.Name) with { Languages = [language, "en"] });
         foreach (var name in expected.Split(' ').Reverse())
         {
-            await records.CreateAsync(_all, "company", Companies.Entered(("name", name)), TestContext.Current.CancellationToken);
+            await records.CreateAsync(_all, "company", Companies.Record(("name", name)), TestContext.Current.CancellationToken);
         }
 
         var page = await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken);
@@ -258,7 +258,7 @@ public sealed class TablesTests : IAsyncDisposable
     private async Task AddCompanyAsync(string database, Application application, params (string Field, string? Value)[] values)
     {
         var records = await OpenAsync(database, application);
-        await records.CreateAsync(_all, "company", Companies.Entered(values), TestContext.Current.CancellationToken);
+        await records.CreateAsync(_all, "company", Companies.Record(values), TestContext.Current.CancellationToken);
     }
 
     private async Task<Records> OpenAsync(string database, Application application)

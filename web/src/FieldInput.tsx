@@ -1,0 +1,76 @@
+import { Form, Input, Select } from 'antd'
+import { useMemo } from 'react'
+import { recordsOf } from './api'
+import { labelOf } from './labelOf'
+import { ReferenceInput } from './ReferenceInput'
+import type { FieldView, FoundRecord } from './server'
+
+/** Where something stands in what a form holds. */
+export type Path = (string | number)[]
+
+/** What all fields of a form have in common. */
+export type Shared = {
+  application: string
+  /** What people see of the records that the form knows, by their id. */
+  texts: Record<string, string>
+  /** Told of a record that is chosen, before the form gets its id. */
+  chosen: (record: FoundRecord) => void
+  /** Told where something else is entered now. */
+  changed: (path: Path) => void
+}
+
+/** What people see of a value that a form holds. */
+export const seen = (field: FieldView, value: string, texts: Shared['texts']) =>
+  (field.to ? texts[value] : undefined) ?? labelOf(field, value)
+
+/** Asks for one field, of a record or of a row. */
+export function FieldInput({
+  field,
+  path,
+  name = path,
+  row,
+  shared: { application, texts, chosen, changed },
+}: {
+  field: FieldView
+  path: Path
+  /** The path from the list on, for a row. Ant Design wants that there. */
+  name?: Path
+  /** What a screen reader calls it in a row, where the label stands over all rows. */
+  row?: string
+  shared: Shared
+}) {
+  const { label, type, required, min, choices, to } = field
+  const records = useMemo(() => (to ? recordsOf(application, to) : undefined), [application, to])
+  const item = { name, required, ...(row ? { style: { marginBottom: 0 } } : { label }) }
+  const control = { 'aria-required': required, 'aria-label': row, onChange: () => changed(path) }
+  return type === 'choice' || records ? (
+    <Form.Item
+      {...item}
+      // The form holds a text for every field, and "" is nothing. The list shows nothing only without a value.
+      getValueProps={(value: string) => ({
+        value: value || undefined,
+        ...(records && { text: seen(field, value, texts) }),
+      })}
+      normalize={(value?: string) => value ?? ''}
+    >
+      {records ? (
+        <ReferenceInput {...control} allowClear={!required} records={records} chosen={chosen} />
+      ) : (
+        <Select
+          {...control}
+          allowClear={!required}
+          options={choices.map((choice) => ({ value: choice.name, label: choice.label }))}
+        />
+      )}
+    </Form.Item>
+  ) : (
+    <Form.Item {...item}>
+      <Input
+        {...control}
+        autoComplete="off"
+        // Digits are all that a phone offers then, so not where a number can be below zero.
+        inputMode={min !== null && min >= 0 ? 'numeric' : undefined}
+      />
+    </Form.Item>
+  )
+}

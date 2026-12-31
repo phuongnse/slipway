@@ -25,11 +25,17 @@ public enum Refusal
     Values,
 }
 
-public sealed record FieldProblem(string Field, FieldProblemCode Code);
+/// <param name="Field">The field, or the name of the rows when it is all of them. Of a row that is not there it is "id".</param>
+/// <param name="Row">The row that has the field, or null when the record itself has it.</param>
+public sealed record FieldProblem(string Field, FieldProblemCode Code, RowPlace? Row = null);
+
+/// <param name="Of">The name of the rows.</param>
+/// <param name="Index">Which of those that were entered, from 0.</param>
+public sealed record RowPlace(string Of, int Index);
 
 public enum FieldProblemCode
 {
-    /// <summary>The entity has no such field, or Slipway itself gives its values.</summary>
+    /// <summary>The record has no such field, rows or row, or Slipway itself gives the values.</summary>
     Unknown,
 
     /// <summary>Nothing was entered, and something has to be.</summary>
@@ -54,4 +60,10 @@ public enum FieldProblemCode
 
     /// <summary>Another record has the same.</summary>
     Taken,
+
+    /// <summary>Another row of the record has the same.</summary>
+    Repeated,
+
+    /// <summary>These are more rows than a record can have.</summary>
+    TooMany,
 }

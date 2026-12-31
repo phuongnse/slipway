@@ -26,6 +26,8 @@ public sealed class FieldsTests : IAsyncLifetime
     {
         await using var keeper = await OpenAsync();
         await keeper.Button("Add").ClickAsync();
+        // Until then the form still moves, and a click can miss the field.
+        await Expect(keeper.Dialog.GetByLabel("Name")).ToBeFocusedAsync();
 
         await ChooseAsync(keeper, "Direction", "Export");
         await keeper.SaveAsync(("Name", "First"), ("Days", "1234"));

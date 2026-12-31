@@ -29,6 +29,7 @@ export function ReferenceInput({
   id?: string
   allowClear: boolean
   'aria-required': boolean
+  'aria-label'?: string
 }) {
   const words = useWords()
   const [open, setOpen] = useState(false)
