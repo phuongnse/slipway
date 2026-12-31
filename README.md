@@ -10,7 +10,7 @@ You describe an application: its data, its screens and who may do what. Slipway 
 
 You need three things:
 
-- **The .NET SDK 10.0.3xx**, such as 10.0.300. Other versions of .NET 10 do not work. Pick it from the [list of downloads](https://dotnet.microsoft.com/download/dotnet/10.0).
+- **The .NET SDK 10.0.4xx**, the newest one, since each brings repairs for .NET itself. Pick it from the [list of downloads](https://dotnet.microsoft.com/download/dotnet/10.0).
 - **[Node.js](https://nodejs.org)** 22.12 or newer.
 - **[Docker](https://docs.docker.com/get-docker)**, which runs the database and [Keycloak](https://www.keycloak.org), where people sign in.
 
