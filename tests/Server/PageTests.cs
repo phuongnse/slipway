@@ -50,7 +50,7 @@ public sealed partial class PageTests : IAsyncLifetime
         await AssertSpeaksTheLanguageOfTheBrowserAsync(_officer, "/permits/shop", HttpStatusCode.NotFound);
 
     [Fact]
-    public async Task A_sign_in_that_fails_is_told_in_the_language_of_the_browser()
+    public async Task A_sign_in_that_fails_ends_on_a_page_with_a_way_back_in_the_language_of_the_browser()
     {
         using var browser = new Browser(_slipway.Address);
 
@@ -58,7 +58,7 @@ public sealed partial class PageTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_sign_in_that_cannot_be_reached_is_told_in_the_language_of_the_browser()
+    public async Task A_sign_in_that_cannot_be_reached_is_told_with_a_way_back_in_the_language_of_the_browser()
     {
         // Nothing listens there. Slipway starts all the same, since Keycloak may come up later.
         await using var alone = await Installation.StartAsync("http://127.0.0.1:1/realms/slipway");

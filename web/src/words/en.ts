@@ -1,7 +1,10 @@
 import type { Reason } from '../api'
 import type { FieldProblemCode, FieldView } from '../server'
 
-/** What Slipway itself says. What an application says stands in its own files. */
+/**
+ * What Slipway itself says in the browser. The pages that the server writes itself have their words in
+ * src/Server/Words.cs. What an application says stands in its own files.
+ */
 export interface Words {
   signOut: string
   menu: string
