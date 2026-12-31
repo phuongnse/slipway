@@ -396,7 +396,7 @@ public static partial class ApplicationFolder
         private static TimeZoneInfo TimeZone(JsonPlace place)
         {
             var name = place.Text();
-            // The names of Windows are found too, and only there.
+            // The names of Windows can be found too, and they are not what a file is to say.
             if (name.Length > 0 && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) && zone.HasIanaId)
             {
                 return zone;

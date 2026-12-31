@@ -60,6 +60,36 @@ public sealed class ReferencesTests : IAsyncLifetime
         await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(_database, $"DELETE FROM {Companies.Table("company")}"));
     }
 
+    [Fact]
+    public async Task A_record_can_be_referred_to_while_it_is_being_changed()
+    {
+        // Were it not so, two records that refer to each other could not be changed at once: each would wait for the other.
+        _records = await _opened.FitAsync(Companies.WithPermits([.. _company, Companies.Name with { Required = false }], ["code"], Companies.To("holder", "company"), Companies.To("agent", "company")), Cancel);
+        var company = await _records.CreateAsync(_all, "company", Companies.Entered(("code", "A1")), Cancel);
+
+        // The change stops where it writes its history, and so goes on holding the record.
+        await using var stop = NpgsqlDataSource.Create(_database);
+        await using var holding = await stop.OpenConnectionAsync(Cancel);
+        await using var hold = new NpgsqlCommand(
+            """
+            SELECT pg_advisory_lock(1);
+            CREATE FUNCTION slipway.wait() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN PERFORM pg_advisory_xact_lock(1); RETURN NEW; END';
+            CREATE TRIGGER wait BEFORE INSERT ON slipway.history FOR EACH ROW WHEN (NEW.entity = 'company') EXECUTE FUNCTION slipway.wait();
+            """, holding);
+        await hold.ExecuteNonQueryAsync(Cancel);
+        var change = _records.UpdateAsync(_all, "company", company, Companies.Entered(("name", "New")), Cancel);
+        while ((await Postgres.ReadAsync(_database, "SELECT pid::text FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).Count == 0)
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        await AddPermitAsync(("holder", $"{company.Id}")).WaitAsync(TimeSpan.FromSeconds(10), Cancel);
+
+        await using var release = new NpgsqlCommand("SELECT pg_advisory_unlock(1)", holding);
+        await release.ExecuteNonQueryAsync(Cancel);
+        await change;
+    }
+
     [Theory]
     [InlineData(false, "A1 · 1|A1b|B2|-")]
     [InlineData(true, "B2|A1b|A1 · 1|-")]

@@ -38,6 +38,7 @@ public sealed class ApplicationFolderTests : IDisposable
         { "application.json", "[]", ProblemCode.Value, "" },
         { "application.json", """{ "name": "permits", "languages": ["vi", "en"] }""", ProblemCode.Missing, "" },
         { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "Asia/Atlantis" }""", ProblemCode.Value, "/timeZone" },
+        { "application.json", """{ "name": "permits", "languages": ["vi", "en"], "timeZone": "SE Asia Standard Time" }""", ProblemCode.Value, "/timeZone" },
         { Company, $$"""{ {{Label}}, "fields": [] }""", ProblemCode.Value, "/fields" },
         { Company, """{ "label": { "vi": "Tên" }, "fields": [{ "name": "code", "label": { "vi": "Mã", "en": "Code" }, "type": "text" }] }""", ProblemCode.Missing, "/label" },
         { Company, Entity("""{ "name": "code", "label": { "vi": "Mã", "en": "Code", "de": "Nummer" }, "type": "text" }"""), ProblemCode.Unknown, "/fields/0/label/de" },

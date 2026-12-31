@@ -141,8 +141,9 @@ public sealed class Records
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
-        // Nobody else can change it from here on, so what is read now is what the change replaces.
-        await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR UPDATE", [seen.Id], connection);
+        // Nobody else can change it from here on, so what is read now is what the change replaces. Others can still refer to
+        // it, which FOR UPDATE would not let them.
+        await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR NO KEY UPDATE", [seen.Id], connection);
         var before = await FoundAsync(command, fields, [], cancel);
         if (before.Version != seen)
         {

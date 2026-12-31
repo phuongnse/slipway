@@ -114,6 +114,29 @@ public sealed class ReferencesTests : IAsyncLifetime
         await Expect(Offered(officer)).ToHaveTextAsync(["Z99 · Last Ltd"]);
     }
 
+    [Fact]
+    public async Task What_was_found_for_other_letters_cannot_be_chosen()
+    {
+        await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
+        var held = new TaskCompletionSource<IRoute>();
+        await officer.Page.RouteAsync("**/choices?search=Z99", route =>
+        {
+            held.SetResult(route);
+            return Task.CompletedTask;
+        });
+        await officer.Button("Add").ClickAsync();
+        var holder = officer.Dialog.GetByLabel("Holder");
+        await holder.ClickAsync();
+        await Expect(Offered(officer).First).ToHaveTextAsync("C001 · Company 1");
+        await holder.FillAsync("Z99");
+        await held.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        await holder.PressAsync("Enter");
+        await officer.SaveAsync();
+
+        await Expect(holder).ToHaveAccessibleDescriptionAsync("Choose one.");
+    }
+
     /// <param name="choice">What to choose, or nothing when nothing is to be found.</param>
     private static async Task ChooseAsync(OpenPage page, string field, string search, string? choice)
     {

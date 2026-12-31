@@ -49,7 +49,8 @@ export function ReferenceInput({
     }, [records, open, search]),
   )
   const waiting = loading || typed !== search
-  const found = answer?.found ?? []
+  // What answered other letters is not offered, or Enter would choose the first of it.
+  const found = waiting ? [] : (answer?.found ?? [])
   return (
     <Select
       {...control}
