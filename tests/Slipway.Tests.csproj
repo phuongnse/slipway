@@ -13,8 +13,9 @@
     <ProjectReference Include="../src/Model/Slipway.Model.csproj" />
     <ProjectReference Include="../src/Server/Slipway.Server.csproj" />
   </ItemGroup>
-  <!-- The application that the tests run. -->
+  <!-- The application that the tests run, and the accounts that they sign in with. -->
   <ItemGroup>
     <Content Include="../samples/**" LinkBase="samples" CopyToOutputDirectory="PreserveNewest" />
+    <Content Include="../keycloak/**" LinkBase="keycloak" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

@@ -1,0 +1,53 @@
+{
+  "realm": "slipway",
+  "enabled": true,
+  "sslRequired": "none",
+  "clients": [
+    {
+      "clientId": "slipway",
+      "secret": "only-for-trying",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "+"
+      },
+      "redirectUris": [
+        "http://localhost:*",
+        "http://127.0.0.1:*"
+      ]
+    }
+  ],
+  "users": [
+    {
+      "id": "6f0c3c56-7a0e-4a55-9d0b-0b9f1a3c0001",
+      "username": "programme-keeper",
+      "enabled": true,
+      "email": "programme-keeper@example.com",
+      "emailVerified": true,
+      "firstName": "Programme keeper",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "programme-keeper"
+        }
+      ]
+    },
+    {
+      "id": "6f0c3c56-7a0e-4a55-9d0b-0b9f1a3c0002",
+      "username": "officer",
+      "enabled": true,
+      "email": "officer@example.com",
+      "emailVerified": true,
+      "firstName": "Officer",
+      "lastName": "Example",
+      "credentials": [
+        {
+          "type": "password",
+          "value": "officer"
+        }
+      ]
+    }
+  ]
+}

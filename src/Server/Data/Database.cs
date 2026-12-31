@@ -1,0 +1,98 @@
+using Npgsql;
+using Slipway.Model;
+
+namespace Slipway.Server.Data;
+
+/// <summary>The database of an installation: the people that Slipway knows, and the records of its applications.</summary>
+public sealed class Database : IAsyncDisposable
+{
+    /// <summary>
+    /// Begins a transaction that makes tables. Of two servers that start at once, the second waits here and then finds
+    /// everything done. Any number will do, as long as nothing else in this database locks it.
+    /// </summary>
+    internal const string OneAtATime = "SELECT pg_advisory_xact_lock(1397508432)";
+
+    private readonly NpgsqlDataSource _source;
+
+    private Database(NpgsqlDataSource source) => _source = source;
+
+    /// <summary>Opens a database and makes the tables of Slipway itself.</summary>
+    /// <exception cref="RefusedApplicationException">The database cannot be used.</exception>
+    public static async Task<Database> OpenAsync(string database, CancellationToken cancel = default)
+    {
+        var source = Using(() => NpgsqlDataSource.Create(database));
+        try
+        {
+            await UsingAsync(async () =>
+            {
+                // The commands of a batch run in one transaction.
+                await using var batch = source.CreateBatch();
+                batch.BatchCommands.Add(new NpgsqlBatchCommand(OneAtATime));
+                foreach (var table in People.Tables)
+                {
+                    batch.BatchCommands.Add(new NpgsqlBatchCommand(table));
+                }
+
+                return await batch.ExecuteNonQueryAsync(cancel);
+            });
+            return new Database(source);
+        }
+        catch
+        {
+            await source.DisposeAsync();
+            throw;
+        }
+    }
+
+    public People PeopleOf(Application application) => new(application, _source);
+
+    /// <summary>Makes the tables of an application fit it.</summary>
+    /// <exception cref="RefusedApplicationException">Something stands in the way. Nothing was changed.</exception>
+    public Task<Records> FitAsync(Application application, CancellationToken cancel = default) => UsingAsync(async () =>
+    {
+        await using var connection = await _source.OpenConnectionAsync(cancel);
+        var sql = new Sql(application.Name);
+        var (unique, problems) = await new Tables(application, sql, connection).FitAsync(cancel);
+        return problems.Count == 0
+            ? new Records(application, _source, sql, await OrderOfAsync(application.Languages[0], connection, cancel), unique)
+            : throw new RefusedApplicationException(problems);
+    });
+
+    public ValueTask DisposeAsync() => _source.DisposeAsync();
+
+    /// <summary>What PostgreSQL calls the order of a language, or the order that it has for all others.</summary>
+    private static async Task<string> OrderOfAsync(string language, NpgsqlConnection connection, CancellationToken cancel)
+    {
+        const string Others = "und-x-icu";
+        var own = $"{language}-x-icu";
+        await using var command = new NpgsqlCommand("SELECT 1 FROM pg_collation WHERE collname = $1", connection) { Parameters = { new() { Value = own } } };
+        return await command.ExecuteScalarAsync(cancel) is null ? Others : own;
+    }
+
+    private static async Task<T> UsingAsync<T>(Func<Task<T>> use)
+    {
+        try
+        {
+            return await use();
+        }
+        catch (NpgsqlException problem)
+        {
+            throw CannotBeUsed(problem);
+        }
+    }
+
+    private static T Using<T>(Func<T> use)
+    {
+        try
+        {
+            return use();
+        }
+        catch (ArgumentException problem)
+        {
+            throw CannotBeUsed(problem);
+        }
+    }
+
+    private static RefusedApplicationException CannotBeUsed(Exception problem) =>
+        new([new Problem(ProblemCode.Database, "", "", $"The database cannot be used. {problem.Message}")]);
+}

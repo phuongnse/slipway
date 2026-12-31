@@ -1,13 +1,25 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using Npgsql;
 using Slipway.Model;
+using Slipway.Server;
 using Slipway.Server.Data;
 
 namespace Slipway.Tests.Server.Data;
 
-public class TablesTests
+public sealed class TablesTests : IAsyncDisposable
 {
     private static readonly string[] _all = ["reader", "writer"];
+
+    private readonly ConcurrentBag<Database> _opened = [];
+
+    public async ValueTask DisposeAsync()
+    {
+        foreach (var database in _opened)
+        {
+            await database.DisposeAsync();
+        }
+    }
 
     [Fact]
     public async Task What_is_there_stays_when_an_application_grows()
@@ -15,7 +27,7 @@ public class TablesTests
         var database = await Postgres.NewDatabaseAsync();
         await AddCompanyAsync(database, Companies.With(Companies.Code), ("code", "A1"));
 
-        await using var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
+        var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
 
         var record = Assert.Single((await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Records);
         Assert.Equal("A1", record.Values["code"]);
@@ -34,7 +46,7 @@ public class TablesTests
             await ProblemsAsync(database, Companies.With(Companies.Code)));
 
         await Postgres.RunAsync(database, $"DROP TABLE {Companies.Table("product")}");
-        await using var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
+        var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
         Assert.Equal("7", Assert.Single((await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Records).Values["taxCode"]);
     }
 
@@ -119,7 +131,7 @@ public class TablesTests
     {
         var database = await Postgres.NewDatabaseAsync();
         var application = Companies.With(Companies.Code, Companies.Name, Companies.TaxCode);
-        await (await OpenAsync(database, application)).DisposeAsync();
+        await OpenAsync(database, application);
         await using var source = NpgsqlDataSource.Create(database);
         await using var other = await source.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var transaction = await other.BeginTransactionAsync(TestContext.Current.CancellationToken);
@@ -130,7 +142,7 @@ public class TablesTests
             await held.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
         }
 
-        await (await OpenAsync(database, application)).DisposeAsync();
+        await OpenAsync(database, application);
     }
 
     [Fact]
@@ -140,10 +152,10 @@ public class TablesTests
         var one = Companies.With(Companies.Code);
         await AddCompanyAsync(database, one, ("code", "A1"));
 
-        await using var records = await OpenAsync(database, Companies.With(Companies.Name) with { Name = "other" });
+        var records = await OpenAsync(database, Companies.With(Companies.Name) with { Name = "other" });
 
         Assert.Equal(0, (await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Total);
-        await using var before = await OpenAsync(database, one);
+        var before = await OpenAsync(database, one);
         Assert.Equal(1, (await before.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Total);
     }
 
@@ -152,7 +164,7 @@ public class TablesTests
     [InlineData("zz", "A Â B ĐA DB Z")] // No such language, so the order for all others.
     public async Task A_list_is_in_the_order_of_the_first_language(string language, string expected)
     {
-        await using var records = await OpenAsync(await Postgres.NewDatabaseAsync(), Companies.With(Companies.Name) with { Languages = [language, "en"] });
+        var records = await OpenAsync(await Postgres.NewDatabaseAsync(), Companies.With(Companies.Name) with { Languages = [language, "en"] });
         foreach (var name in expected.Split(' ').Reverse())
         {
             await records.CreateAsync(_all, "company", Companies.Entered(("name", name)), TestContext.Current.CancellationToken);
@@ -168,7 +180,7 @@ public class TablesTests
     {
         var database = await Postgres.NewDatabaseAsync();
 
-        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ => await (await OpenAsync(database, Companies.With(Companies.Code, Companies.Name))).DisposeAsync()));
+        await Task.WhenAll(Enumerable.Range(0, 8).Select(async _ => await OpenAsync(database, Companies.With(Companies.Code, Companies.Name))));
     }
 
     [Theory]
@@ -177,9 +189,9 @@ public class TablesTests
     [InlineData("this is no way to connect")]
     public async Task A_database_that_cannot_be_opened_is_a_problem(string database)
     {
-        var (_, problems) = await Records.OpenAsync(database, Companies.With(Companies.Code), TestContext.Current.CancellationToken);
+        var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => OpenAsync(database, Companies.With(Companies.Code)));
 
-        Assert.Equal(ProblemCode.Database, Assert.Single(problems).Code);
+        Assert.Equal(ProblemCode.Database, Assert.Single(refused.Problems).Code);
     }
 
     [Fact]
@@ -190,30 +202,28 @@ public class TablesTests
         await Postgres.RunAsync(database, $"CREATE ROLE {user} LOGIN PASSWORD 'only-for-testing'");
         var asUser = new NpgsqlConnectionStringBuilder(database) { Username = user, Password = "only-for-testing" }.ConnectionString;
 
-        var (records, problems) = await Records.OpenAsync(asUser, Companies.With(Companies.Code), TestContext.Current.CancellationToken);
+        var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => OpenAsync(asUser, Companies.With(Companies.Code)));
 
-        Assert.Null(records);
-        Assert.Equal(ProblemCode.Database, Assert.Single(problems).Code);
+        Assert.Equal(ProblemCode.Database, Assert.Single(refused.Problems).Code);
     }
 
-    private static async Task AddCompanyAsync(string database, Application application, params (string Field, string? Value)[] values)
+    private async Task AddCompanyAsync(string database, Application application, params (string Field, string? Value)[] values)
     {
-        await using var records = await OpenAsync(database, application);
+        var records = await OpenAsync(database, application);
         await records.CreateAsync(_all, "company", Companies.Entered(values), TestContext.Current.CancellationToken);
     }
 
-    private static async Task<Records> OpenAsync(string database, Application application)
+    private async Task<Records> OpenAsync(string database, Application application)
     {
-        var (records, problems) = await Records.OpenAsync(database, application, TestContext.Current.CancellationToken);
-        Assert.Empty(problems);
-        return records!;
+        var opened = await Database.OpenAsync(database, TestContext.Current.CancellationToken);
+        _opened.Add(opened);
+        return await opened.FitAsync(application, TestContext.Current.CancellationToken);
     }
 
-    private static async Task<IEnumerable<(string File, string Place)>> ProblemsAsync(string database, Application application)
+    private async Task<IEnumerable<(string File, string Place)>> ProblemsAsync(string database, Application application)
     {
-        var (records, problems) = await Records.OpenAsync(database, application, TestContext.Current.CancellationToken);
-        Assert.Null(records);
-        Assert.All(problems, problem => Assert.Equal(ProblemCode.Database, problem.Code));
-        return problems.Select(problem => (problem.File, problem.Place));
+        var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => OpenAsync(database, application));
+        Assert.All(refused.Problems, problem => Assert.Equal(ProblemCode.Database, problem.Code));
+        return refused.Problems.Select(problem => (problem.File, problem.Place));
     }
 }
