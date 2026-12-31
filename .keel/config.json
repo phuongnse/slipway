@@ -52,7 +52,12 @@
   },
   "default_profile": "hard",
   "accept": {
-    "gate": "github"
+    "gate": "github",
+    "auto": true
+  },
+  "autopilot": {
+    "enabled": true,
+    "max_parallel": 3
   },
   "protected_paths": [
     "scripts/**",
