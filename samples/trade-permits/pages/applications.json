@@ -1,0 +1,4 @@
+{
+  "label": { "vi": "Đơn xin phép", "en": "Applications" },
+  "content": [{ "show": "table", "of": "application", "actions": ["create", "update"] }]
+}

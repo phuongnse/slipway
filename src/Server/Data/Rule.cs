@@ -16,9 +16,10 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
 {
     public static string Unique(string field) => $"{field} unique";
 
-    /// <param name="table">The table of the entity that has the field.</param>
-    public static IEnumerable<Rule> Of(Field field, string table)
+    /// <param name="entity">The one that has the field.</param>
+    public static IEnumerable<Rule> Of(Field field, Sql sql, string entity)
     {
+        var table = sql.Table(entity);
         var column = Sql.Column(field.Name);
         if (field.Required)
         {
@@ -47,6 +48,12 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
             yield return Check($"{field.Name} choice {Digest(names)}", $"{column} IN ({string.Join(", ", names)})", $"none of {string.Join(", ", names)}");
         }
 
+        if (field.To is { } to)
+        {
+            yield return new Rule($"{field.Name} to {Digest([to])}", $"CONSTRAINT \"{field.Name} to {Digest([to])}\" FOREIGN KEY ({column}) REFERENCES {sql.Table(to)}",
+                $"{column} NOT IN (SELECT {Sql.Id} FROM {sql.Table(to)})", $"no \"{to}\" that is there");
+        }
+
         if (field.Unique)
         {
             // The database picks the name, since this rule makes an index, and two tables cannot have one of the same name.
@@ -55,7 +62,7 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
         }
     }
 
-    // PostgreSQL cuts a name after 63 bytes, which cannot hold a list. This differs whenever the list does.
+    // PostgreSQL cuts a name after 63 bytes, which cannot hold a list or a second name. This differs whenever they do.
     private static string Digest(List<string> names) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(string.Concat(names))))[..12];
 
     // No value is no wrong value: a check that has nothing to compare is not false.

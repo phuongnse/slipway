@@ -26,7 +26,10 @@ public static partial class ApplicationFolder
     // PostgreSQL gives every table columns of its own with these names, and takes no second one.
     private static readonly string[] _namesOfPostgres = ["tableoid", "xmin", "cmin", "xmax", "cmax", "ctid"];
 
-    private static readonly (string Name, FieldType Type)[] _types = [("text", FieldType.Text), ("integer", FieldType.Integer), ("choice", FieldType.Choice)];
+    private static readonly (string Name, FieldType Type)[] _types =
+    [
+        ("text", FieldType.Text), ("integer", FieldType.Integer), ("choice", FieldType.Choice), ("reference", FieldType.Reference), ("autoNumber", FieldType.AutoNumber),
+    ];
 
     // Strict, or a letter that is broken would be replaced without a word.
     private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
@@ -64,19 +67,20 @@ public static partial class ApplicationFolder
         {
             if (!files.Contains(Settings))
             {
-                Problems.Add(new Problem(ProblemCode.Missing, Settings, "", "This file is missing. It says the name and the languages of the application."));
+                Problems.Add(new Problem(ProblemCode.Missing, Settings, "", "This file is missing. It says the name, the languages and the time zone of the application."));
             }
 
-            var (name, languages) = Files("", file => file.Object(settings => (
+            var (name, languages, timeZone) = Files("", file => file.Object(settings => (
                 settings.Required("name", ApplicationName, ""),
-                settings.Required("languages", languages => languages.Set(Language), [])))).GetValueOrDefault("application", ("", []));
+                settings.Required("languages", languages => languages.Set(Language), []),
+                settings.Required("timeZone", TimeZone, TimeZoneInfo.Utc)))).GetValueOrDefault("application", ("", [], TimeZoneInfo.Utc));
             // So far every problem is one of application.json. Only one at or under its languages puts them in doubt.
             var doubtful = Problems.Any(problem => $"{problem.Place}/".StartsWith("/languages/", StringComparison.Ordinal));
             _languages = doubtful ? [] : languages;
             // From the names of the files, so that a mistake inside one gives no second problem where it is named.
             _entities = NamesIn("entities/");
             _pages = NamesIn("pages/");
-            var application = new Application(name, _languages, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
+            var application = new Application(name, _languages, timeZone, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
@@ -88,8 +92,45 @@ public static partial class ApplicationFolder
                 Problems.Add(new Problem(ProblemCode.Value, file, "", $"The name of a file has at most {LongestName} letters before .json."));
             }
 
+            if (Problems.Count == 0)
+            {
+                // Only now, since what is missing or misspelt would make references seem wrong that are not.
+                FindReferencesWithoutName(application);
+                FindReferencesNotToBeRead(application);
+            }
+
             return application;
         }
+
+        private void FindReferencesWithoutName(Application application)
+        {
+            foreach (var name in application.Entities.Values.SelectMany(ReferredTo).Distinct().Where(name => application.Entities[name].ShownBy.Count == 0))
+            {
+                Problems.Add(new Problem(ProblemCode.Missing, $"entities/{name}.json", "",
+                    "\"shownBy\" is missing here. Other records refer to these, and people have to know them there. It lists the fields to show, such as [\"code\", \"name\"]."));
+            }
+        }
+
+        /// <summary>
+        /// A record shows the names of those that it refers to, so whoever may use it could read what they may not. As no
+        /// role allows that, no mix of roles does either, and the records need not ask again.
+        /// </summary>
+        private void FindReferencesNotToBeRead(Application application)
+        {
+            foreach (var (name, role) in application.Roles)
+            {
+                foreach (var (index, grant) in role.Records.Index())
+                {
+                    foreach (var other in ReferredTo(application.Entities[grant.Entity]).Where(other => !application.May([name], RecordAction.Read, other)))
+                    {
+                        Problems.Add(new Problem(ProblemCode.Value, $"roles/{name}.json", $"/records/{index}",
+                            $"Records of \"{grant.Entity}\" show those of \"{other}\" that they refer to, and this role may not read them. Let it read \"{other}\" too."));
+                    }
+                }
+            }
+        }
+
+        private static IEnumerable<string> ReferredTo(Entity entity) => entity.Fields.Select(field => field.To).OfType<string>().Distinct();
 
         private static bool IsKnown(string file) =>
             file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/" or "sites/";
@@ -133,10 +174,31 @@ public static partial class ApplicationFolder
         private Entity Entity(JsonPlace file) => file.Object(entity =>
         {
             var names = new HashSet<string>();
-            return new Entity(
-                entity.Required("label", Label, _noLabel),
-                entity.Required("fields", fields => fields.List(field => Field(field, names)), []));
+            var label = entity.Required("label", Label, _noLabel);
+            var fields = entity.Required("fields", fields => fields.List(field => Field(field, names)), []);
+            return new Entity(label, fields, entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []));
         });
+
+        private IReadOnlyList<string> ShownBy(JsonPlace place, IReadOnlyList<Field> fields)
+        {
+            var before = Problems.Count;
+            var names = place.Set(one =>
+            {
+                var name = one.Text();
+                if (name.Length > 0 && !fields.Any(field => field.Name == name && field.Type is FieldType.Text or FieldType.AutoNumber))
+                {
+                    one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here that is a text or a number that Slipway gives.");
+                }
+
+                return name;
+            });
+            if (Problems.Count == before && !fields.Any(field => names.Contains(field.Name) && (field.Required || field.Type == FieldType.AutoNumber)))
+            {
+                place.Say(ProblemCode.Value, "One of these fields has to be required, or a record could have nothing to show.");
+            }
+
+            return names;
+        }
 
         private Field Field(JsonPlace place, HashSet<string> names) => place.Object(properties =>
         {
@@ -147,12 +209,14 @@ public static partial class ApplicationFolder
                 name,
                 label,
                 type ?? default,
-                properties.Optional("required", required => required.YesOrNo(), false),
-                properties.Optional("unique", unique => unique.YesOrNo(), false),
+                Rule("required"),
+                Rule("unique") || type == FieldType.AutoNumber,
                 Of(FieldType.Text, "maxLength", length => length.Count(), (int?)null, needed: false),
                 Of(FieldType.Integer, "min", min => min.Whole(), null, needed: true),
                 Of(FieldType.Integer, "max", max => max.Whole(), null, needed: true),
-                Of(FieldType.Choice, "choices", Choices, [], needed: true));
+                Of(FieldType.Choice, "choices", Choices, [], needed: true),
+                Of<string?>(FieldType.Reference, "to", EntityOf, null, needed: true),
+                Of(FieldType.AutoNumber, "format", Format, null, needed: true));
             if (type == FieldType.Text && field.Unique && field.MaxLength is null or > LongestUnique)
             {
                 place.Say(ProblemCode.Value, $"A text that is unique needs a \"maxLength\" of at most {LongestUnique}.");
@@ -163,7 +227,19 @@ public static partial class ApplicationFolder
                 place.Say(ProblemCode.Value, "\"min\" is more than \"max\" here, so no number would do.");
             }
 
-            return field;
+            // No number is that long, but a text could be that was entered before the field had this type.
+            return type == FieldType.AutoNumber ? field with { MaxLength = LongestUnique } : field;
+
+            bool Rule(string property) => properties.Optional(property, found =>
+            {
+                if (type != FieldType.AutoNumber)
+                {
+                    return found.YesOrNo();
+                }
+
+                found.Say(ProblemCode.Unknown, $"Slipway gives these numbers itself, one to each new record and none twice, so \"{property}\" says nothing here.");
+                return false;
+            }, false);
 
             // A property that only fields of one type have. When the type itself is wrong, nobody knows which belong here.
             T Of<T>(FieldType owner, string property, Func<JsonPlace, T> read, T otherwise, bool needed)
@@ -180,6 +256,18 @@ public static partial class ApplicationFolder
                 }, otherwise);
             }
         });
+
+        private static NumberFormat? Format(JsonPlace place)
+        {
+            var text = place.Text();
+            var format = NumberFormat.Parse(text);
+            if (text.Length > 0 && format is null)
+            {
+                place.Say(ProblemCode.Value, "A format is a text with one counter in it, such as D-{year}-{0000}. The counter has a zero for each digit, 1 to 9 of them. Only that and {year} can stand in { }, and all of it has at most 40 letters.");
+            }
+
+            return format;
+        }
 
         private FieldType? Type(JsonPlace place)
         {
@@ -303,6 +391,23 @@ public static partial class ApplicationFolder
             }
 
             return name;
+        }
+
+        private static TimeZoneInfo TimeZone(JsonPlace place)
+        {
+            var name = place.Text();
+            // The names of Windows are found too, and only there.
+            if (name.Length > 0 && TimeZoneInfo.TryFindSystemTimeZoneById(name, out var zone) && zone.HasIanaId)
+            {
+                return zone;
+            }
+
+            if (name.Length > 0)
+            {
+                place.Say(ProblemCode.Value, "There is no such time zone. It is written as a part of the world and a city, such as Asia/Ho_Chi_Minh.");
+            }
+
+            return TimeZoneInfo.Utc;
         }
 
         private static string Language(JsonPlace place)

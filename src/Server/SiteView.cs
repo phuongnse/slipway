@@ -24,7 +24,7 @@ internal sealed record SiteView(string Label, string Language, string? Color, IR
 internal sealed record PageView(string Name, string Label, IReadOnlyList<TableView> Content);
 
 /// <param name="Entity">Whose records it shows.</param>
-/// <param name="Fields">The columns of the table, and what a form asks for.</param>
+/// <param name="Fields">The columns of the table. A form asks for all but the numbers that Slipway gives.</param>
 internal sealed record TableView(string Entity, string Label, IReadOnlyList<FieldView> Fields, bool MayCreate, bool MayUpdate)
 {
     public static TableView Of(Application application, Table table, IReadOnlyList<string> roles, string language)
@@ -44,7 +44,8 @@ internal sealed record TableView(string Entity, string Label, IReadOnlyList<Fiel
 /// <param name="Min">The smallest whole number that it can be, or null when it is none.</param>
 /// <param name="Max">The largest.</param>
 /// <param name="Choices">In the order in which a form offers them, and none when it is no choice.</param>
-internal sealed record FieldView(string Name, string Label, FieldType Type, bool Required, int? MaxLength, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices)
+/// <param name="To">The entity among whose records a form searches, or null when it is no reference.</param>
+internal sealed record FieldView(string Name, string Label, FieldType Type, bool Required, int? MaxLength, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
 {
     public static FieldView Of(Field field, string language) => new(
         field.Name,
@@ -54,7 +55,8 @@ internal sealed record FieldView(string Name, string Label, FieldType Type, bool
         field.MaxLength,
         field.Min,
         field.Max,
-        [.. field.Choices.Select(choice => new ChoiceView(choice.Name, choice.Label[language]))]);
+        [.. field.Choices.Select(choice => new ChoiceView(choice.Name, choice.Label[language]))],
+        field.To);
 }
 
 internal sealed record ChoiceView(string Name, string Label);

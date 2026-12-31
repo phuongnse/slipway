@@ -30,6 +30,9 @@ internal static class RecordsApi
         records.MapGet("/{id:guid}", async (string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel) =>
             TypedResults.Ok(ListedRecord.Of(await from.FindAsync(SignIn.PersonOf(person), entity, id, cancel))));
 
+        records.MapGet("/choices", async (string entity, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel, string search = "") =>
+            TypedResults.Ok(await from.SearchAsync(SignIn.PersonOf(person), entity, search, cancel)));
+
         // Both take JSON only. A form of another site cannot send that, and a browser asks before a script of one may.
         records.MapPost("", async (string entity, Added added, [FromServices] Records to, ClaimsPrincipal person, CancellationToken cancel) =>
             TypedResults.Created((string?)null, await to.CreateAsync(SignIn.PersonOf(person), entity, added.Values, cancel)));
@@ -62,9 +65,10 @@ internal static class RecordsApi
 /// <param name="PageSize">How many there are on a page that is full.</param>
 internal sealed record Listed(IReadOnlyList<ListedRecord> Records, long Total, int PageSize);
 
-internal sealed record ListedRecord(Guid Id, long Version, IReadOnlyDictionary<string, string?> Values)
+/// <param name="References">What people see of each record that this one refers to, by the field that does.</param>
+internal sealed record ListedRecord(Guid Id, long Version, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References)
 {
-    public static ListedRecord Of(Record record) => new(record.Version.Id, record.Version.Version, record.Values);
+    public static ListedRecord Of(Record record) => new(record.Version.Id, record.Version.Version, record.Values, record.References);
 }
 
 internal sealed record Added(IReadOnlyDictionary<string, string?> Values);

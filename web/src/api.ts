@@ -1,4 +1,13 @@
-import type { FieldProblem, Listed, ListedRecord, RecordVersion, Refusal, Refused, SiteView } from './server'
+import type {
+  FieldProblem,
+  FoundRecord,
+  Listed,
+  ListedRecord,
+  RecordVersion,
+  Refusal,
+  Refused,
+  SiteView,
+} from './server'
 
 export type Values = ListedRecord['values']
 export type Order = { sort: string; descending: boolean }
@@ -52,6 +61,7 @@ export function recordsOf(application: string, entity: string) {
   return {
     list: ({ sort, descending }: Order, page: number) =>
       ask<Listed>('GET', `${address}?${new URLSearchParams({ sort, descending: `${descending}`, page: `${page}` })}`),
+    search: (search: string) => ask<FoundRecord[]>('GET', `${address}/choices?${new URLSearchParams({ search })}`),
     find: (id: string) => ask<ListedRecord>('GET', `${address}/${id}`),
     create: (values: Values) => ask<RecordVersion>('POST', address, { values }),
     update: ({ id, version }: RecordVersion, values: Values) =>

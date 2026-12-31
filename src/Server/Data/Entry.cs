@@ -37,34 +37,41 @@ internal static class Entry
         null or DBNull => null,
         string text => text,
         long number => number.ToString(CultureInfo.InvariantCulture),
+        Guid id => id.ToString(),
         _ => throw new InvalidOperationException($"No field keeps a {value.GetType()}."),
     };
 
     private static (object? Value, FieldProblemCode? Problem) Read(Field field, string? entered)
     {
-        string text;
-        try
-        {
-            // The same letter can be written in two ways, such as ế as one character or as three. Only one is kept.
-            text = (entered ?? "").Normalize().Trim();
-        }
-        catch (ArgumentException)
-        {
-            return (null, FieldProblemCode.NotText); // It has half a character.
-        }
-
+        var text = Kept(entered ?? "");
         return text switch
         {
+            null => (null, FieldProblemCode.NotText),
             "" => (null, field.Required ? FieldProblemCode.Missing : null),
-            _ when text.Contains('\0', StringComparison.Ordinal) => (null, FieldProblemCode.NotText), // PostgreSQL cannot hold it.
             _ => field.Type switch
             {
                 FieldType.Text => text.EnumerateRunes().Count() > field.MaxLength ? (null, FieldProblemCode.TooLong) : (text, null),
                 FieldType.Integer => Whole(field, text),
                 FieldType.Choice => field.Choices.Any(choice => choice.Name == text) ? (text, null) : (null, FieldProblemCode.NotAChoice),
+                FieldType.Reference => Guid.TryParseExact(text, "D", out var id) ? (id, null) : (null, FieldProblemCode.NotARecord),
                 _ => throw new InvalidOperationException($"Nobody can enter a field of type {field.Type}."),
             },
         };
+    }
+
+    /// <returns>What somebody typed as the database keeps it, or null when it cannot.</returns>
+    public static string? Kept(string typed)
+    {
+        try
+        {
+            // The same letter can be written in two ways, such as ế as one character or as three. Only one is kept.
+            var text = typed.Normalize().Trim();
+            return text.Contains('\0', StringComparison.Ordinal) ? null : text; // PostgreSQL cannot hold it.
+        }
+        catch (ArgumentException)
+        {
+            return null; // It has half a character.
+        }
     }
 
     private static (object? Value, FieldProblemCode? Problem) Whole(Field field, string text)

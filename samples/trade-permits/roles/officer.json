@@ -1,5 +1,6 @@
 {
   "records": [
+    { "entity": "application", "may": ["read", "create", "update"] },
     { "entity": "programme", "may": ["read"] },
     { "entity": "product", "may": ["read"] },
     { "entity": "company", "may": ["read"] }

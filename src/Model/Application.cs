@@ -5,9 +5,11 @@ namespace Slipway.Model;
 /// <summary>What the files of an application say. Each file is found under its name.</summary>
 /// <param name="Name">What tells it from other applications, for good: its records are kept under this name.</param>
 /// <param name="Languages">The languages of its labels. Lists are in the order of the first.</param>
+/// <param name="TimeZone">Where it is used. It decides which year a moment belongs to.</param>
 public sealed record Application(
     string Name,
     IReadOnlyList<string> Languages,
+    TimeZoneInfo TimeZone,
     IReadOnlyDictionary<string, Entity> Entities,
     IReadOnlyDictionary<string, Page> Pages,
     IReadOnlyDictionary<string, Role> Roles,
@@ -19,12 +21,15 @@ public sealed record Application(
 }
 
 /// <summary>A kind of record. A label has one text for each language of the application.</summary>
-public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields);
+/// <param name="ShownBy">The fields by which people know one of its records where another refers to it, and none when nothing does.</param>
+public sealed record Entity(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy);
 
 /// <param name="MaxLength">How many characters a text may have, or null when that is not limited.</param>
 /// <param name="Min">The smallest whole number that it can be. Only a field for one has this and the next, and it always has both.</param>
 /// <param name="Max">The largest.</param>
 /// <param name="Choices">What can be chosen, in the order in which people see it. Only a field of that type has any.</param>
+/// <param name="To">The entity whose records it refers to. Only a reference has this.</param>
+/// <param name="Format">How its numbers look. Only a field whose numbers Slipway gives has this.</param>
 public sealed record Field(
     string Name,
     IReadOnlyDictionary<string, string> Label,
@@ -34,7 +39,13 @@ public sealed record Field(
     int? MaxLength,
     long? Min,
     long? Max,
-    IReadOnlyList<Choice> Choices);
+    IReadOnlyList<Choice> Choices,
+    string? To = null,
+    NumberFormat? Format = null)
+{
+    /// <summary>Whether people enter it. What Slipway gives itself nobody enters or changes.</summary>
+    public bool IsEntered => Type != FieldType.AutoNumber;
+}
 
 /// <param name="Name">What records keep, for good. People see the label.</param>
 public sealed record Choice(string Name, IReadOnlyDictionary<string, string> Label);
@@ -45,6 +56,12 @@ public enum FieldType
     Text,
     Integer,
     Choice,
+
+    /// <summary>Another record.</summary>
+    Reference,
+
+    /// <summary>A text such as D-2026-0001, which Slipway gives to each new record. Records that are older than the field have none.</summary>
+    AutoNumber,
 }
 
 /// <summary>What is on a page, the most important first. It never says where something stands.</summary>

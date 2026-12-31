@@ -7,11 +7,17 @@ import type { FieldView, ListedRecord, TableView } from './server'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
-/** A value as a table shows it, with a number as the language of the page writes it. */
-const shown = (field: FieldView, value: string) =>
-  field.type === 'integer'
+/** What a table shows of a record in a column, with a whole number as the language of the page writes it. */
+function shown(field: FieldView, { values, references }: ListedRecord) {
+  const value = values[field.name] ?? null
+  if (value === null) {
+    return null
+  }
+
+  return field.type === 'integer'
     ? new Intl.NumberFormat(document.documentElement.lang).format(BigInt(value))
-    : labelOf(field, value)
+    : (references[field.name] ?? labelOf(field, value))
+}
 
 /** The records of one entity, a page at a time and in the order that the person chose, and what they may do with them. */
 export function RecordTable({ table, application }: { table: TableView; application: string }) {
@@ -51,10 +57,9 @@ export function RecordTable({ table, application }: { table: TableView; applicat
           ...fields.map((field): TableColumnType<ListedRecord> => ({
             key: field.name,
             title: field.label,
-            dataIndex: ['values', field.name],
             // Digits of the same worth stand under each other.
             align: field.type === 'integer' ? 'end' : undefined,
-            render: (value: string | null) => value !== null && shown(field, value),
+            render: (_, record) => shown(field, record),
             sorter: true,
             sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,
             // The first one again after the last, so that a click always sorts.
@@ -92,8 +97,9 @@ export function RecordTable({ table, application }: { table: TableView; applicat
       {open && (
         <RecordForm
           title={`${open === 'new' ? words.create : words.update}: ${label}`}
-          fields={fields}
+          fields={fields.filter(({ type }) => type !== 'autoNumber')}
           records={records}
+          application={application}
           record={open === 'new' ? undefined : open}
           close={() => setOpen(undefined)}
           saved={() => {

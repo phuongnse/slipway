@@ -1,0 +1,25 @@
+{
+  "label": { "vi": "Đơn xin phép", "en": "Application" },
+  "fields": [
+    {
+      "name": "number",
+      "label": { "vi": "Số đơn", "en": "Number" },
+      "type": "autoNumber",
+      "format": "D-{year}-{0000}"
+    },
+    {
+      "name": "company",
+      "label": { "vi": "Doanh nghiệp", "en": "Company" },
+      "type": "reference",
+      "to": "company",
+      "required": true
+    },
+    {
+      "name": "programme",
+      "label": { "vi": "Chương trình", "en": "Programme" },
+      "type": "reference",
+      "to": "programme",
+      "required": true
+    }
+  ]
+}

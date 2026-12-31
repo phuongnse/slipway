@@ -29,7 +29,7 @@ public sealed record FieldProblem(string Field, FieldProblemCode Code);
 
 public enum FieldProblemCode
 {
-    /// <summary>The entity has no such field.</summary>
+    /// <summary>The entity has no such field, or Slipway itself gives its values.</summary>
     Unknown,
 
     /// <summary>Nothing was entered, and something has to be.</summary>
@@ -48,6 +48,9 @@ public enum FieldProblemCode
 
     /// <summary>It is none of the choices.</summary>
     NotAChoice,
+
+    /// <summary>It refers to a record that is not there.</summary>
+    NotARecord,
 
     /// <summary>Another record has the same.</summary>
     Taken,
