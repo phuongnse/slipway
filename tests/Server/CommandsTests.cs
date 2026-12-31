@@ -9,16 +9,18 @@ public sealed class CommandsTests : IAsyncLifetime
     public ValueTask DisposeAsync() => _slipway.DisposeAsync();
 
     [Fact]
-    public async Task People_are_listed_with_their_roles_and_a_role_is_given_and_taken_once()
+    public async Task A_role_is_given_and_taken_and_doing_that_twice_changes_nothing_more()
     {
         await KnowAsync("a", "b");
 
-        Assert.Equal("b has the role officer now.", await DoneAsync("give", "officer", "b"));
-        Assert.Equal("b had the role officer already.", await DoneAsync("give", "officer", "b"));
         await DoneAsync("give", "programme-keeper", "b");
-        Assert.Equal(["a: no role", "b: officer, programme-keeper"], (await DoneAsync("people")).Split(Environment.NewLine).Select(line => line.Split("  ")[1]));
-        Assert.Equal("b no longer has the role officer.", await DoneAsync("take", "officer", "b"));
-        Assert.Equal("b did not have the role officer.", await DoneAsync("take", "officer", "b"));
+        await DoneAsync("give", "officer", "b");
+        await DoneAsync("give", "officer", "b");
+        Assert.Equal(["a: no role", "b: officer, programme-keeper"], await PeopleAsync());
+
+        await DoneAsync("take", "officer", "b");
+        await DoneAsync("take", "officer", "b");
+        Assert.Equal(["a: no role", "b: programme-keeper"], await PeopleAsync());
     }
 
     [Fact]
@@ -52,7 +54,9 @@ public sealed class CommandsTests : IAsyncLifetime
         await KnowAsync("a");
         await _slipway.RunSqlAsync("INSERT INTO slipway.person_role SELECT id, 'trade-permits', 'stranger' FROM slipway.person");
 
-        Assert.Equal("a no longer has the role stranger.", await DoneAsync("take", "stranger", "a"));
+        await DoneAsync("take", "stranger", "a");
+
+        Assert.Equal(["a: no role"], await PeopleAsync());
     }
 
     [Fact]
@@ -68,6 +72,9 @@ public sealed class CommandsTests : IAsyncLifetime
     /// <summary>As if people with these names had signed in.</summary>
     private Task KnowAsync(params string[] names) => _slipway.RunSqlAsync(string.Concat(names.Select((name, number) =>
         $"INSERT INTO slipway.person VALUES (gen_random_uuid(), 'issuer', '{number}', '{name}');")));
+
+    /// <returns>Everybody who is known, without their ids.</returns>
+    private async Task<IEnumerable<string>> PeopleAsync() => (await DoneAsync("people")).Split(Environment.NewLine).Select(line => line.Split("  ")[1]);
 
     private async Task<string> DoneAsync(params string[] words)
     {

@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using Slipway.Server;
 
 namespace Slipway.Tests.Server;
@@ -46,6 +49,10 @@ internal sealed class Installation : IAsyncDisposable
         return browser;
     }
 
+    /// <summary>Sessions are judged from now on as if so much time had passed.</summary>
+    public void MoveOn(TimeSpan time) => _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>()
+        .Get(CookieAuthenticationDefaults.AuthenticationScheme).TimeProvider = new LaterClock(time);
+
     public Task RunSqlAsync(string sql) => Postgres.RunAsync(_database, sql);
 
     /// <summary>Runs a command as whoever looks after the installation does, while Slipway serves.</summary>
@@ -71,4 +78,9 @@ internal sealed class Installation : IAsyncDisposable
     }
 
     public ValueTask DisposeAsync() => _app.DisposeAsync();
+
+    private sealed class LaterClock(TimeSpan by) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + by;
+    }
 }

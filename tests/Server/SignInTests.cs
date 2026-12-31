@@ -71,6 +71,21 @@ public sealed class SignInTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_copy_of_the_cookie_is_worth_nothing_after_signing_out_and_other_sessions_go_on()
+    {
+        using var officer = await _slipway.SignedInAsync("officer", "officer");
+        using var elsewhere = await _slipway.SignedInAsync("officer");
+        using var copy = new HttpClient(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = _slipway.Address };
+        copy.DefaultRequestHeaders.Add("Cookie", officer.Cookies.GetCookieHeader(_slipway.Address));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(copy));
+
+        using var left = await officer.Http.PostAsync("/sign-out", null, Cancel);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(copy));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(elsewhere.Http));
+    }
+
+    [Fact]
     public async Task Whoever_signs_in_again_is_the_same_person_and_brings_their_new_name()
     {
         using var before = await _slipway.SignedInAsync("officer", "officer");
@@ -86,7 +101,7 @@ public sealed class SignInTests : IAsyncLifetime
     public async Task Somebody_whom_the_database_no_longer_knows_signs_in_again()
     {
         using var officer = await _slipway.SignedInAsync("officer");
-        await _slipway.RunSqlAsync("DELETE FROM slipway.person");
+        await _slipway.RunSqlAsync("DELETE FROM slipway.session; DELETE FROM slipway.person");
 
         Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(officer.Http));
 
@@ -94,6 +109,18 @@ public sealed class SignInTests : IAsyncLifetime
         using var page = await officer.Http.GetAsync("/", Cancel);
         Assert.Equal((HttpStatusCode.OK, new Uri(_slipway.Address, "/")), (page.StatusCode, page.RequestMessage!.RequestUri));
         Assert.Equal(HttpStatusCode.Forbidden, await AskAsync(officer.Http));
+    }
+
+    [Fact]
+    public async Task A_session_ends_after_twelve_hours_also_for_somebody_who_uses_it()
+    {
+        using var officer = await _slipway.SignedInAsync("officer", "officer");
+
+        _slipway.MoveOn(new TimeSpan(11, 50, 0));
+        Assert.Equal(HttpStatusCode.OK, await AskAsync(officer.Http));
+
+        _slipway.MoveOn(new TimeSpan(12, 0, 1));
+        Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(officer.Http));
     }
 
     [Fact]

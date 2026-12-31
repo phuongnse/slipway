@@ -9,12 +9,15 @@ using Slipway.Server.Data;
 namespace Slipway.Server;
 
 /// <summary>
-/// Signs people in with OpenID Connect. That says only who somebody is. The cookie of the browser holds the id that
-/// Slipway gave them, and what they may do is asked again for each request, so a role that is taken away is gone at once.
+/// Signs people in with OpenID Connect. That says only who somebody is. The encrypted cookie of the browser holds the
+/// id of a session, and the token that signing out needs. Whose session it is and what they may do is asked again for
+/// each request, so a session that is ended and a role that is taken away are gone at once.
 /// </summary>
 internal static partial class SignIn
 {
-    private const string PersonClaim = "person";
+    private const string SessionClaim = "session";
+
+    private static readonly TimeSpan _length = TimeSpan.FromHours(12);
 
     public static void AddSignIn(this IServiceCollection services, SignInSettings settings) =>
         services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
@@ -23,7 +26,7 @@ internal static partial class SignIn
                 options.Cookie.Name = "slipway";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
-                options.ExpireTimeSpan = TimeSpan.FromHours(12);
+                options.ExpireTimeSpan = _length;
                 options.SlidingExpiration = false;
                 options.Events.OnValidatePrincipal = KnowAgainAsync;
                 // Only the page leads people to the sign-in. Whoever asks for something else gets a plain answer.
@@ -58,9 +61,17 @@ internal static partial class SignIn
     public static Task EnterAsync(HttpContext context) =>
         GoAsync(context, () => context.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" }));
 
-    /// <summary>Ends the session here, and then where people sign in, or the next click would sign the same person in again.</summary>
+    /// <summary>
+    /// Ends the session here, so that a copy of the cookie is worth nothing either, and then where people sign in, or the
+    /// next click would sign the same person in again.
+    /// </summary>
     public static async Task LeaveAsync(HttpContext context)
     {
+        if (context.User.FindFirst(SessionClaim) is { } session)
+        {
+            await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value), context.RequestAborted);
+        }
+
         await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
         await GoAsync(context, () => context.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" }));
     }
@@ -71,26 +82,30 @@ internal static partial class SignIn
     {
         var token = context.SecurityToken;
         var name = context.Principal!.FindFirstValue("preferred_username") ?? context.Principal!.FindFirstValue("name") ?? token.Subject;
-        var id = await context.HttpContext.RequestServices.GetRequiredService<People>().MeetAsync(token.Issuer, token.Subject, name, context.HttpContext.RequestAborted);
-        context.Principal = Principal(new Claim(PersonClaim, id.ToString()));
+        var people = PeopleOf(context.HttpContext);
+        var person = await people.MeetAsync(token.Issuer, token.Subject, name, context.HttpContext.RequestAborted);
+        var session = await people.StartSessionAsync(person, _length, context.HttpContext.RequestAborted);
+        context.Principal = Principal(new Claim(SessionClaim, session.ToString()));
         // Signing out there goes without another question only for whoever shows this.
         context.Properties!.StoreTokens([new AuthenticationToken { Name = OpenIdConnectParameterNames.IdToken, Value = context.TokenEndpointResponse!.IdToken }]);
     }
 
     private static async Task KnowAgainAsync(CookieValidatePrincipalContext context)
     {
-        var claim = context.Principal!.FindFirst(PersonClaim)!;
-        var person = await context.HttpContext.RequestServices.GetRequiredService<People>().FindAsync(Guid.Parse(claim.Value), context.HttpContext.RequestAborted);
+        var session = context.Principal!.FindFirst(SessionClaim)!;
+        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), context.HttpContext.RequestAborted);
         if (person is null)
         {
-            // Such as when the database was made anew. Whoever it is can sign in again.
+            // They have signed out, or the database was made anew. Whoever it is can sign in again.
             context.RejectPrincipal();
             return;
         }
 
         // Only this request sees the roles. They never get into the cookie.
-        context.ReplacePrincipal(Principal([claim, .. person.Roles.Select(role => new Claim(ClaimTypes.Role, role))]));
+        context.ReplacePrincipal(Principal([session, .. person.Roles.Select(role => new Claim(ClaimTypes.Role, role))]));
     }
+
+    private static People PeopleOf(HttpContext context) => context.RequestServices.GetRequiredService<People>();
 
     private static ClaimsPrincipal Principal(params IEnumerable<Claim> claims) => new(new ClaimsIdentity(claims, "slipway"));
 

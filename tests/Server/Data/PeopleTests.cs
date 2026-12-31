@@ -25,4 +25,22 @@ public class PeopleTests
 
         Assert.NotEqual(await people.MeetAsync("issuer", "1", "a", Cancel), await people.MeetAsync("other", "1", "a", Cancel));
     }
+
+    [Fact]
+    public async Task A_session_is_over_when_its_time_is_and_is_not_kept_for_ever()
+    {
+        var address = await Postgres.NewDatabaseAsync();
+        await using var database = await Database.OpenAsync(address, Cancel);
+        var people = database.PeopleOf(Companies.With(Companies.Code));
+        var person = await people.MeetAsync("issuer", "1", "a", Cancel);
+
+        var over = await people.StartSessionAsync(person, TimeSpan.FromSeconds(-1), Cancel);
+        Assert.Null(await people.FindAsync(over, Cancel));
+
+        var open = await people.StartSessionAsync(person, TimeSpan.FromHours(1), Cancel);
+        Assert.Equal(person, (await people.FindAsync(open, Cancel))?.Id);
+
+        // The one that is left is the open one, or this would fail.
+        await Postgres.RunAsync(address, "ALTER TABLE slipway.session ADD CHECK (until > now())");
+    }
 }

@@ -4,7 +4,8 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// The people that Slipway knows, and which roles they have in one application. Somebody becomes known by signing in.
+/// The people that Slipway knows, the sessions in which they are signed in, and which roles they have in one application.
+/// Somebody becomes known by signing in.
 /// Who they are is told by whoever vouches for them; what they may do is kept here and nowhere else.
 /// </summary>
 public sealed class People
@@ -21,6 +22,7 @@ public sealed class People
         CREATE TABLE IF NOT EXISTS slipway.person_role (
             person uuid REFERENCES slipway.person, application text, role text, PRIMARY KEY (person, application, role))
         """,
+        "CREATE TABLE IF NOT EXISTS slipway.session (id uuid PRIMARY KEY, person uuid NOT NULL REFERENCES slipway.person, until timestamptz NOT NULL)",
     ];
 
     private readonly Application _application;
@@ -48,9 +50,29 @@ public sealed class People
         return (Guid)(await command.ExecuteScalarAsync(cancel))!;
     }
 
-    /// <returns>The person with the roles that they have now, or null when there is nobody with this id.</returns>
-    public async Task<Person?> FindAsync(Guid id, CancellationToken cancel = default) =>
-        (await ReadAsync("WHERE id = $2", [id], cancel)).SingleOrDefault();
+    /// <summary>Begins a session, and forgets all whose time is over.</summary>
+    /// <returns>Its id, which only the browser of the person may learn.</returns>
+    public async Task<Guid> StartSessionAsync(Guid person, TimeSpan length, CancellationToken cancel = default)
+    {
+        var id = Guid.NewGuid();
+        await using var forget = _source.CreateCommand("DELETE FROM slipway.session WHERE until < now()");
+        await forget.ExecuteNonQueryAsync(cancel);
+        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until) VALUES ($1, $2, now() + $3)");
+        Add(command, id, person, length);
+        await command.ExecuteNonQueryAsync(cancel);
+        return id;
+    }
+
+    public async Task EndSessionAsync(Guid session, CancellationToken cancel = default)
+    {
+        await using var command = _source.CreateCommand("DELETE FROM slipway.session WHERE id = $1");
+        Add(command, session);
+        await command.ExecuteNonQueryAsync(cancel);
+    }
+
+    /// <returns>Whose session it is, with the roles that they have now, or null when there is no such session.</returns>
+    public async Task<Person?> FindAsync(Guid session, CancellationToken cancel = default) =>
+        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND until > now())", [session], cancel)).SingleOrDefault();
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
     public Task<IReadOnlyList<Person>> FindAsync(string name, CancellationToken cancel = default) =>

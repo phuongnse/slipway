@@ -30,7 +30,7 @@ dotnet run --project src/Server -- give programme-keeper programme-keeper
 
 The first word is the role and the second the person. http://localhost:5080/api/trade-permits/records/company now shows the companies: none so far. `take` takes the role away again, and `people` lists everybody with their roles.
 
-There is a second account, `officer`, for the role `officer`, which may only look.
+The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way: that role may only look.
 
 When you are done, `docker compose down` stops both and keeps the records, the people and their roles. With `--volumes` they are deleted too.
 
