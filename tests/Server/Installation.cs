@@ -27,7 +27,8 @@ internal sealed class Installation : IAsyncDisposable
     public Uri Address => new(_app.Urls.Single());
 
     public static string[] Settings(string database, string signIn, string? application = null) =>
-        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying"];
+        // Only warnings and errors: a failed test must not be lost among a line for every step of every request that the servers write.
+        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying", "--Logging:LogLevel:Default", "Warning"];
 
     public static async Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes)
     {
