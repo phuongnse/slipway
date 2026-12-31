@@ -1,27 +1,24 @@
 import { Alert, App, Button, Flex, Table, type TableColumnType } from 'antd'
 import { useCallback, useMemo, useState } from 'react'
 import { recordsOf, type Order } from './api'
-import { labelOf } from './labelOf'
-import { RecordForm } from './RecordForm'
-import type { FieldView, ListedRecord, TableView } from './server'
+import { RecordDialog } from './RecordDialog'
+import type { ListedRecord, PartView } from './server'
+import { alignOf, shown } from './shown'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
-/** What a table shows of a record in a column, with a whole number as the language of the page writes it. */
-function shown(field: FieldView, { values, references }: ListedRecord) {
-  const value = values[field.name] ?? null
-  if (value === null) {
-    return null
-  }
-
-  return field.type === 'integer'
-    ? new Intl.NumberFormat(document.documentElement.lang).format(BigInt(value))
-    : (references[field.name] ?? labelOf(field, value))
-}
-
 /** The records of one entity, a page at a time and in the order that the person chose, and what they may do with them. */
-export function RecordTable({ table, application }: { table: TableView; application: string }) {
-  const { entity, label, fields, mayCreate, mayUpdate } = table
+export function RecordTable({
+  table,
+  application,
+  site,
+}: {
+  table: PartView
+  application: string
+  /** The address of the site, below which is the page that the table opens. */
+  site: string
+}) {
+  const { entity, label, fields, opens, mayCreate, mayUpdate } = table
   const words = useWords()
   const { message } = App.useApp()
   const records = useMemo(() => recordsOf(application, entity), [application, entity])
@@ -35,7 +32,7 @@ export function RecordTable({ table, application }: { table: TableView; applicat
   return (
     <Flex vertical gap="middle" align="start">
       {mayCreate && (
-        <Button type="primary" onClick={() => setOpen('new')}>
+        <Button type="primary" {...(opens ? { href: `${site}/${opens}/new` } : { onClick: () => setOpen('new') })}>
           {words.create}
         </Button>
       )}
@@ -54,18 +51,22 @@ export function RecordTable({ table, application }: { table: TableView; applicat
         loading={loading}
         dataSource={value?.records}
         columns={[
-          ...fields.map((field): TableColumnType<ListedRecord> => ({
+          ...fields.map((field, index): TableColumnType<ListedRecord> => ({
             key: field.name,
             title: field.label,
-            // Digits of the same worth stand under each other.
-            align: field.type === 'integer' ? 'end' : undefined,
-            render: (_, record) => shown(field, record),
+            align: alignOf(field),
+            render: (_, record) =>
+              opens && index === 0 ? (
+                <a href={`${site}/${opens}/${record.id}`}>{shown(field, record) ?? words.open}</a>
+              ) : (
+                shown(field, record)
+              ),
             sorter: true,
             sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,
             // The first one again after the last, so that a click always sorts.
             sortDirections: ['ascend', 'descend', 'ascend'],
           })),
-          ...(mayUpdate
+          ...(mayUpdate && !opens
             ? [
                 {
                   key: ' update',
@@ -95,9 +96,8 @@ export function RecordTable({ table, application }: { table: TableView; applicat
         }}
       />
       {open && (
-        <RecordForm
-          title={`${open === 'new' ? words.create : words.update}: ${label}`}
-          fields={fields.filter(({ type }) => type !== 'autoNumber')}
+        <RecordDialog
+          table={table}
           records={records}
           application={application}
           record={open === 'new' ? undefined : open}

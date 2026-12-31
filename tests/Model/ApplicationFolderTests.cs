@@ -87,6 +87,20 @@ public sealed class ApplicationFolderTests : IDisposable
         { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "unique": true }"""), ProblemCode.Unknown, "/fields/0/unique" },
         { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "maxLength": 9 }"""), ProblemCode.Unknown, "/fields/0/maxLength" },
         { Company, Entity($$"""{ "name": "code", {{Label}}, "type": "text", "format": "D-{0}" }"""), ProblemCode.Unknown, "/fields/0/format" },
+        { Company, WithRows("[]"), ProblemCode.Value, "/rows" },
+        { Company, WithRows($$"""[{ {{Label}}, "fields": [{{Days}}] }]"""), ProblemCode.Missing, "/rows/0" },
+        { Company, WithRows($$"""[{ "name": "{{new string('a', 21)}}", {{Label}}, "fields": [{{Days}}] }]"""), ProblemCode.Value, "/rows/0/name" },
+        { Company, WithRows($$"""[{ "name": "code", {{Label}}, "fields": [{{Days}}] }]"""), ProblemCode.Twice, "/rows/0/name" },
+        { Company, WithRows($$"""[{ "name": "lines", {{Label}}, "fields": [] }]"""), ProblemCode.Value, "/rows/0/fields" },
+        { Company, WithRows($$"""[{ "name": "lines", {{Label}}, "fields": [{{Days}}, {{Days}}] }]"""), ProblemCode.Twice, "/rows/0/fields/1/name" },
+        { Company, WithRows($$"""[{ "name": "lines", {{Label}}, "fields": [{{Days}}], "required": 1 }]"""), ProblemCode.Value, "/rows/0/required" },
+        { Company, WithRows($$"""[{ "name": "lines", {{Label}}, "fields": [{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}" }] }]"""), ProblemCode.Value, "/rows/0/fields/0/type" },
+        // A row refers to these, and nothing says how to show them.
+        { Company, $$"""{ {{Label}}, "fields": [{{Days}}], "rows": [{ "name": "lines", {{Label}}, "fields": [{ "name": "part", {{Label}}, "type": "reference", "to": "company" }] }] }""", ProblemCode.Missing, "" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "opens": "company" }] }""", ProblemCode.Unknown, "/content/0/opens" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "opens": "companies" }] }""", ProblemCode.Value, "/content/0/opens" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "record", "of": "company", "opens": "companies" }] }""", ProblemCode.Unknown, "/content/0/opens" },
+        { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }, { "show": "record", "of": "company" }] }""", ProblemCode.Value, "/content" },
         { Companies, $$"""{ {{Label}}, "content": [] }""", ProblemCode.Value, "/content" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "chart", "of": "company" }] }""", ProblemCode.Value, "/content/0/show" },
         { Companies, $$"""{ {{Label}}, "content": [{ "show": "table", "of": "person" }] }""", ProblemCode.Unknown, "/content/0/of" },
@@ -210,6 +224,79 @@ public sealed class ApplicationFolderTests : IDisposable
     }
 
     [Fact]
+    public void An_entity_can_have_rows_and_a_page_for_one_record()
+    {
+        var (application, problems) = Read(new(_files)
+        {
+            [Company] = WithRows($$"""
+                [{ "name": "lines", "label": { "vi": "Dòng", "en": "Lines" }, "required": true, "fields": [{ "name": "code", {{Label}}, "type": "text", "unique": true, "maxLength": 9 }, {{Days}}] },
+                 { "name": "notes", {{Label}}, "fields": [{{Days}}] }]
+                """),
+            [Companies] = Opening("company"),
+            ["pages/company.json"] = OfRecord("company"),
+        });
+
+        Assert.Empty(problems);
+        var rows = application!.Entities["company"].Rows;
+        Assert.Equal([("lines", true), ("notes", false)], rows.Select(kind => (kind.Name, kind.Required)));
+        Assert.Equal("Dòng", rows[0].Label["vi"]);
+        Assert.Equal([("code", true), ("days", false)], rows[0].Fields.Select(field => (field.Name, field.Unique)));
+        var table = Assert.IsType<Table>(Assert.Single(application.Pages["companies"].Content));
+        Assert.Equal("company", table.Opens);
+        Assert.IsType<SingleRecord>(Assert.Single(application.Pages["company"].Content));
+        Assert.Equal([RecordAction.Create], application.ActionsOf(table));
+        Assert.Equal(["company"], application.OpenedFrom(application.Sites["office"]));
+    }
+
+    /// <summary>What the page with the table says, what that of a record says, the pages of the site, and where the one problem is.</summary>
+    public static TheoryData<string, string, string, string, string> WrongPagesOfRecords => new()
+    {
+        { Opening("company"), OfRecord("person"), "[\"companies\"]", Companies, "/content/0/opens" },
+        { Opening("company"), OfRecord("company"), "[\"companies\", \"company\"]", Office, "/pages/1" },
+        { $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""", OfRecord("company"), "[\"companies\"]", "pages/company.json", "" },
+        { $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "opens": "company" }, { "show": "table", "of": "company", "actions": ["create"] }] }""", OfRecord("company"), "[\"companies\"]", Companies, "/content/1/actions" },
+        { $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "opens": "company", "actions": ["create"] }] }""", OfRecord("company"), "[\"companies\"]", Companies, "/content/0" },
+    };
+
+    [Theory]
+    [MemberData(nameof(WrongPagesOfRecords))]
+    public void A_page_of_a_record_is_opened_by_a_table_and_by_nothing_else(string table, string record, string pages, string file, string place)
+    {
+        var rows = $$"""[{ "name": "lines", {{Label}}, "fields": [{{Days}}] }]""";
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = WithRows(rows),
+            ["entities/person.json"] = WithRows(rows),
+            [Companies] = table,
+            ["pages/company.json"] = record,
+            [Office] = Site(pages, "#453b8f"),
+        });
+
+        Assert.Equal([(file, place)], problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void A_page_of_a_record_needs_to_know_how_the_record_is_called()
+    {
+        var (_, problems) = Read(new(_files) { [Companies] = Opening("company"), ["pages/company.json"] = OfRecord("company") });
+
+        Assert.Equal([(ProblemCode.Missing, Company, "")], problems.Select(problem => (problem.Code, problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void A_role_has_to_read_the_records_that_rows_refer_to()
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = ShownBy("[\"code\"]"),
+            ["entities/permit.json"] = WithRows($$"""[{ "name": "lines", {{Label}}, "fields": [{ "name": "company", {{Label}}, "type": "reference", "to": "company" }] }]"""),
+            [Officer] = """{ "records": [{ "entity": "permit", "may": ["read"] }] }""",
+        });
+
+        Assert.Equal([(Officer, "/records/0")], problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
     public void What_need_not_be_said_is_left_out()
     {
         var (application, problems) = Read(new(_files) { [Office] = $$"""{ {{Label}}, "pages": ["companies"] }""" });
@@ -328,6 +415,16 @@ public sealed class ApplicationFolderTests : IDisposable
           { "name": "code", {{Label}}, "type": "text", "required": true }, { "name": "note", {{Label}}, "type": "text" },
           { "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9 }] }
         """;
+
+    private const string Days = $$"""{ "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9 }""";
+
+    /// <summary>An entity with a code, by which people know its records, and with rows.</summary>
+    private static string WithRows(string rows) =>
+        $$"""{ {{Label}}, "shownBy": ["code"], "fields": [{ "name": "code", {{Label}}, "type": "text", "required": true }], "rows": {{rows}} }""";
+
+    private static string Opening(string page) => $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company", "opens": "{{page}}" }] }""";
+
+    private static string OfRecord(string entity) => $$"""{ {{Label}}, "content": [{ "show": "record", "of": "{{entity}}", "actions": ["create"] }] }""";
 
     private static string Entity(string fields) => $$"""{ {{Label}}, "fields": [{{fields}}] }""";
 

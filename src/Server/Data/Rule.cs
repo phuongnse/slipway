@@ -16,10 +16,10 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
 {
     public static string Unique(string field) => $"{field} unique";
 
-    /// <param name="entity">The one that has the field.</param>
-    public static IEnumerable<Rule> Of(Field field, Sql sql, string entity)
+    /// <param name="kept">The one that has the field.</param>
+    public static IEnumerable<Rule> Of(Field field, Sql sql, KeptTable kept)
     {
-        var table = sql.Table(entity);
+        var table = sql.Table(kept.Name);
         var column = Sql.Column(field.Name);
         if (field.Required)
         {
@@ -56,9 +56,12 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
 
         if (field.Unique)
         {
+            // Once within a record for its rows. Two of them can swap their values, so it holds only when all is written.
+            var (columns, when) = kept.IsOfRows ? ($"{Sql.Record}, {column}", " DEFERRABLE INITIALLY DEFERRED") : (column, "");
+
             // The database picks the name, since this rule makes an index, and two tables cannot have one of the same name.
-            yield return new Rule(Unique(field.Name), $"UNIQUE ({column})",
-                $"{column} IN (SELECT {column} FROM {table} GROUP BY {column} HAVING count(*) > 1)", "the same as another");
+            yield return new Rule(Unique(field.Name), $"UNIQUE ({columns}){when}",
+                $"({columns}) IN (SELECT {columns} FROM {table} GROUP BY {columns} HAVING count(*) > 1)", "the same as another");
         }
     }
 

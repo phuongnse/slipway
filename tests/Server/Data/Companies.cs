@@ -24,7 +24,7 @@ internal static class Companies
         "companies",
         ["en"],
         TimeZoneInfo.Utc,
-        new Dictionary<string, Entity> { ["company"] = new(Label, fields, []) },
+        new Dictionary<string, Entity> { ["company"] = new(Label, fields, [], []) },
         new Dictionary<string, Page>(),
         new Dictionary<string, Role>
         {
@@ -39,12 +39,15 @@ internal static class Companies
         var application = With(company);
         return application with
         {
-            Entities = new Dictionary<string, Entity> { ["company"] = new(Label, company, shownBy), ["permit"] = new(Label, permit, []) },
+            Entities = new Dictionary<string, Entity> { ["company"] = new(Label, company, shownBy, []), ["permit"] = new(Label, permit, [], []) },
             Roles = application.Roles.ToDictionary(role => role.Key, role => new Role([.. role.Value.Records, .. role.Value.Records.Select(grant => grant with { Entity = "permit" })])),
         };
     }
 
     public static Field To(string name, string entity) => new(name, Label, FieldType.Reference, Required: false, Unique: false, MaxLength: null, Min: null, Max: null, Choices: [], To: entity);
+
+    /// <summary>A kind of rows of which a record needs at least one.</summary>
+    public static RowKind Rows(string name, params Field[] fields) => new(name, Label, fields, Required: true);
 
     public static Field Number(string format) =>
         new("number", Label, FieldType.AutoNumber, Required: false, Unique: true, MaxLength: 500, Min: null, Max: null, Choices: [], Format: NumberFormat.Parse(format));
@@ -57,4 +60,7 @@ internal static class Companies
         Postgres.RunAsync(database, $"INSERT INTO slipway.person VALUES ('{_somebody}', 'issuer', '1', 'Somebody') ON CONFLICT DO NOTHING");
 
     public static Dictionary<string, string?> Entered(params (string Field, string? Value)[] values) => values.ToDictionary(value => value.Field, value => value.Value);
+
+    /// <summary>The same for a record that is to be written, without rows.</summary>
+    public static EnteredRecord Record(params (string Field, string? Value)[] values) => new(Entered(values), new Dictionary<string, IReadOnlyList<EnteredRow>>());
 }

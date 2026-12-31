@@ -31,6 +31,38 @@ internal static class Entry
         return (values, problems);
     }
 
+    /// <summary>The same for the rows of one kind, all of which were entered.</summary>
+    public static (List<Dictionary<string, object?>> Rows, List<FieldProblem> Problems) Read(RowKind kind, IReadOnlyList<EnteredRow> entered)
+    {
+        if (entered.Count > Records.MostRows)
+        {
+            return ([], [new FieldProblem(kind.Name, FieldProblemCode.TooMany)]);
+        }
+
+        var rows = new List<Dictionary<string, object?>>();
+        var problems = new List<FieldProblem>();
+        if (kind.Required && entered.Count == 0)
+        {
+            problems.Add(new FieldProblem(kind.Name, FieldProblemCode.Missing));
+        }
+
+        var there = new HashSet<(string Field, object Value)>();
+        foreach (var (index, row) in entered.Index())
+        {
+            var place = new RowPlace(kind.Name, index);
+            var (values, wrong) = Read(kind.Fields, row.Values);
+            rows.Add(values);
+            problems.AddRange(wrong.Select(problem => problem with { Row = place }));
+            problems.AddRange(kind.Fields.Where(field => field.Unique && values[field.Name] is { } value && !there.Add((field.Name, value)))
+                .Select(field => new FieldProblem(field.Name, FieldProblemCode.Repeated, place)));
+        }
+
+        return (rows, problems);
+    }
+
+    /// <summary>The same as <see cref="TextOf(object?)"/> for each field.</summary>
+    public static Dictionary<string, string?> TextsOf(Dictionary<string, object?> values) => values.ToDictionary(value => value.Key, value => TextOf(value.Value));
+
     /// <summary>What the database keeps, as the text that it is everywhere else. There is one for each value, so two can be compared.</summary>
     public static string? TextOf(object? value) => value switch
     {

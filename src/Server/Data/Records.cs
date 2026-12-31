@@ -1,5 +1,9 @@
+using System.Data;
 using Npgsql;
 using Slipway.Model;
+
+// The rows of one kind that somebody entered: the id of each that is there already, and what the database is to keep.
+using CheckedRows = System.Collections.Generic.List<(System.Guid? Id, System.Collections.Generic.Dictionary<string, object?> Values)>;
 
 namespace Slipway.Server.Data;
 
@@ -14,8 +18,14 @@ public sealed class Records
     /// <summary>How many a search gives at most. Whoever does not find theirs among them types more of it.</summary>
     public const int MostFound = 20;
 
+    /// <summary>How many rows of one kind a record can have.</summary>
+    public const int MostRows = 500;
+
     // What a query calls the table that it is about.
     private const string Own = "own";
+
+    // The columns of a record that are no fields.
+    private static readonly string[] _keys = [Sql.Id, Sql.Version];
 
     private readonly Application _application;
     private readonly NpgsqlDataSource _source;
@@ -43,7 +53,7 @@ public sealed class Records
         await using var command = _source.CreateCommand(
             $"""
             SELECT count(*) FROM {_sql.Table(entity)};
-            {Select(entity, fields)}
+            {Select(entity, _keys, fields)}
             ORDER BY {string.Concat(OrderOf(by).Select(part => $"{part} {(order.Descending ? "DESC" : "ASC")} NULLS LAST, "))}{Own}.{Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
@@ -53,18 +63,40 @@ public sealed class Records
         var records = new List<Record>();
         while (await reader.ReadAsync(cancel))
         {
-            records.Add(Read(reader, fields, ReferencesAmong(fields)));
+            var (values, references) = Read(reader, _keys.Length, fields);
+            records.Add(new Record(new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)), values, references));
         }
 
         return new RecordPage(records, total);
     }
 
+    /// <summary>Finds one record with its rows.</summary>
     /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
-    public async Task<Record> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default)
+    public async Task<FullRecord> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default)
     {
-        var fields = Allowed(person, RecordAction.Read, entity).Fields;
-        await using var command = Command($"{Select(entity, fields)} WHERE {Own}.{Sql.Id} = $1", [id]);
-        return await FoundAsync(command, fields, ReferencesAmong(fields), cancel);
+        var (_, fields, shownBy, kinds) = Allowed(person, RecordAction.Read, entity);
+        await using var connection = await _source.OpenConnectionAsync(cancel);
+
+        // All that it reads is as it was at one moment, so the rows are those of this version.
+        await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancel);
+        await using var command = Command($"{Select(entity, _keys, fields, shownBy.Count > 0 ? TextOf(entity, Own) : "''")} WHERE {Own}.{Sql.Id} = $1", [id], connection);
+        FullRecord record;
+        await using (var reader = await command.ExecuteReaderAsync(cancel))
+        {
+            await GoToRecordAsync(reader, cancel);
+            var (values, references) = Read(reader, _keys.Length, fields);
+            record = new FullRecord(
+                new RecordVersion(id, reader.GetInt64(1)), values, references, reader.GetString(reader.FieldCount - 1), new Dictionary<string, IReadOnlyList<Row>>());
+        }
+
+        var rows = new Dictionary<string, IReadOnlyList<Row>>();
+        foreach (var kind in kinds)
+        {
+            rows.Add(kind.Name, await RowsAsync(connection, entity, kind, id, cancel));
+        }
+
+        await transaction.CommitAsync(cancel);
+        return record with { Rows = rows };
     }
 
     /// <summary>Finds the records that another one could refer to, by what people see of them.</summary>
@@ -104,11 +136,11 @@ public sealed class Records
     }
 
     /// <exception cref="RefusedRecordException">No role allows it, or some values are wrong.</exception>
-    public async Task<RecordVersion> CreateAsync(Person person, string entity, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
+    public async Task<RecordVersion> CreateAsync(Person person, string entity, EnteredRecord entered, CancellationToken cancel = default)
     {
         var made = new RecordVersion(Guid.CreateVersion7(), 1);
-        var fields = Allowed(person, RecordAction.Create, entity).Fields;
-        var values = await CheckedAsync(entity, made.Id, fields.Where(field => field.IsEntered), entered, cancel);
+        var (_, fields, _, kinds) = Allowed(person, RecordAction.Create, entity);
+        var (values, rows) = await CheckedAsync(entity, made.Id, [.. fields.Where(field => field.IsEntered)], kinds, entered, cancel);
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
@@ -118,66 +150,152 @@ public sealed class Records
             values[field.Name] = await Counter.NextAsync(connection, _application, _sql, entity, field, cancel);
         }
 
-        var columns = string.Concat(values.Keys.Select(field => $", {Sql.Column(field)}"));
-        var places = string.Concat(values.Keys.Select((_, index) => $", ${index + 3}"));
-        var changes = values.Where(value => value.Value is not null).ToDictionary(value => value.Key, value => new Change(null, Entry.TextOf(value.Value)));
+        var changes = Change.Between(null, Entry.TextsOf(values)).ToDictionary(change => change.Key, change => (object)change.Value);
         await using var batch = new NpgsqlBatch(connection);
-        await WriteAsync(
-            batch, $"INSERT INTO {_sql.Table(entity)} ({Sql.Id}, {Sql.Version}{columns}) VALUES ($1, $2{places})", [made.Id, made.Version, .. values.Values],
-            History.Entry(_application.Name, entity, made, person, changes), cancel);
+        batch.BatchCommands.Add(Insert(entity, [(Sql.Id, made.Id), (Sql.Version, made.Version)], values));
+        foreach (var kind in kinds)
+        {
+            AddRows(batch, entity, kind, made.Id, [], rows[kind.Name], changes);
+        }
+
+        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes));
+        await WriteAsync(batch, cancel);
         await transaction.CommitAsync(cancel);
         return made;
     }
 
     /// <param name="seen">The record as the person saw it. When it has changed since, nothing is written.</param>
-    /// <param name="entered">Only the fields that are to change.</param>
+    /// <param name="entered">Only the fields that are to change, and only the kinds of rows. Of such a kind it has all rows, and one that it leaves out is removed.</param>
     /// <returns>The version that the record has now, which is the one that was seen when every value is as it was.</returns>
     /// <exception cref="RefusedRecordException">No role allows it, some values are wrong, or the record is gone or has changed.</exception>
-    public async Task<RecordVersion> UpdateAsync(
-        Person person, string entity, RecordVersion seen, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
+    public async Task<RecordVersion> UpdateAsync(Person person, string entity, RecordVersion seen, EnteredRecord entered, CancellationToken cancel = default)
     {
-        var fields = Allowed(person, RecordAction.Update, entity).Fields.Where(field => field.IsEntered && entered.ContainsKey(field.Name)).ToList();
-        var values = await CheckedAsync(entity, seen.Id, fields, entered, cancel);
+        var all = Allowed(person, RecordAction.Update, entity);
+        var fields = all.Fields.Where(field => field.IsEntered && entered.Values.ContainsKey(field.Name)).ToList();
+        var kinds = all.Rows.Where(kind => entered.Rows.ContainsKey(kind.Name)).ToList();
+        var (values, rows) = await CheckedAsync(entity, seen.Id, fields, kinds, entered, cancel);
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
-        // Nobody else can change it from here on, so what is read now is what the change replaces. Others can still refer to
-        // it, which FOR UPDATE would not let them.
-        await using var command = Command($"SELECT {ColumnsOf(fields)} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR NO KEY UPDATE", [seen.Id], connection);
-        var before = await FoundAsync(command, fields, [], cancel);
-        if (before.Version != seen)
+        // Nobody else can change it or its rows from here on, so what is read now is what the change replaces. Others can
+        // still refer to it, which FOR UPDATE would not let them, except while a unique value of it is being written.
+        await using var command = Command(
+            $"SELECT {string.Join(", ", _keys.Concat(fields.Select(field => Sql.Column(field.Name))))} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR NO KEY UPDATE", [seen.Id], connection);
+        Dictionary<string, Change> changed;
+        await using (var reader = await command.ExecuteReaderAsync(cancel))
         {
-            throw new RefusedRecordException(Refusal.Changed, []);
+            await GoToRecordAsync(reader, cancel);
+            if (reader.GetInt64(1) != seen.Version)
+            {
+                throw new RefusedRecordException(Refusal.Changed, []);
+            }
+
+            changed = Change.Between(ValuesOf(reader, _keys.Length, fields), Entry.TextsOf(values));
         }
 
-        var changes = values.Select(value => (Field: value.Key, Change: new Change(before.Values[value.Key], Entry.TextOf(value.Value))))
-            .Where(value => value.Change.Old != value.Change.New).ToDictionary(value => value.Field, value => value.Change);
+        var made = seen with { Version = seen.Version + 1 };
+        var changes = changed.ToDictionary(change => change.Key, change => (object)change.Value);
+        await using var batch = new NpgsqlBatch(connection);
+        batch.BatchCommands.Add(Update(entity, made.Id, [(Sql.Version, made.Version), .. changed.Keys.Select(field => (Sql.Column(field), values[field]))]));
+        foreach (var kind in kinds)
+        {
+            AddRows(batch, entity, kind, made.Id, await RowsAsync(connection, entity, kind, made.Id, cancel), rows[kind.Name], changes);
+        }
+
         if (changes.Count == 0)
         {
             return seen;
         }
 
-        var made = seen with { Version = seen.Version + 1 };
-        var sets = string.Concat(changes.Keys.Select((field, index) => $", {Sql.Column(field)} = ${index + 3}"));
-        await using var batch = new NpgsqlBatch(connection);
-        await WriteAsync(
-            batch, $"UPDATE {_sql.Table(entity)} SET {Sql.Version} = $2{sets} WHERE {Sql.Id} = $1", [made.Id, made.Version, .. changes.Keys.Select(field => values[field])],
-            History.Entry(_application.Name, entity, made, person, changes), cancel);
+        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes));
+        await WriteAsync(batch, cancel);
         await transaction.CommitAsync(cancel);
         return made;
     }
 
-    private static string ColumnsOf(IReadOnlyList<Field> fields) =>
-        string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Version).Prepend(Sql.Id));
+    /// <summary>
+    /// Adds to a batch what makes the rows of a record those that were entered, and to the changes what that does. A row
+    /// keeps its place, and a new one comes after all that were there.
+    /// </summary>
+    /// <param name="before">The rows as they are. Nobody else can change them meanwhile.</param>
+    /// <exception cref="RefusedRecordException">A row was entered for one that the record does not have, or twice.</exception>
+    private void AddRows(NpgsqlBatch batch, string entity, RowKind kind, Guid record, List<Row> before, CheckedRows entered, Dictionary<string, object> changes)
+    {
+        var table = Sql.RowsOf(entity, kind.Name);
+        var left = before.ToDictionary(row => row.Id);
+        var next = before.Count == 0 ? 0 : before.Max(row => row.Position) + 1;
+        var problems = new List<FieldProblem>();
+        var changed = new List<RowChange>();
+        var written = new List<NpgsqlBatchCommand>();
+        foreach (var (index, (id, values)) in entered.Index())
+        {
+            if (id is null)
+            {
+                var made = Guid.CreateVersion7();
+                written.Add(Insert(table, [(Sql.Id, made), (Sql.Record, record), (Sql.Position, next++)], values));
+                changed.Add(new RowChange(made, RowWas.Added, Change.Between(null, Entry.TextsOf(values))));
+            }
+            else if (!left.Remove(id.Value, out var old))
+            {
+                problems.Add(new FieldProblem("id", FieldProblemCode.Unknown, new RowPlace(kind.Name, index)));
+            }
+            else if (Change.Between(old.Values, Entry.TextsOf(values)) is { Count: > 0 } other)
+            {
+                written.Add(Update(table, old.Id, [.. other.Keys.Select(field => (Sql.Column(field), values[field]))]));
+                changed.Add(new RowChange(old.Id, RowWas.Changed, other));
+            }
+        }
 
-    /// <summary>Selects records together with the text of each one that they refer to, which stands after their own columns.</summary>
-    private string Select(string entity, IReadOnlyList<Field> fields)
+        if (problems.Count > 0)
+        {
+            throw new RefusedRecordException(Refusal.Values, problems);
+        }
+
+        if (left.Count > 0)
+        {
+            batch.BatchCommands.Add(Part($"DELETE FROM {_sql.Table(table)} WHERE {Sql.Id} = ANY ($1)", [left.Keys.ToArray()]));
+            changed.AddRange(left.Values.Select(row => new RowChange(row.Id, RowWas.Removed, Change.Between(row.Values, null))));
+        }
+
+        foreach (var command in written)
+        {
+            batch.BatchCommands.Add(command);
+        }
+
+        if (changed.Count > 0)
+        {
+            changes.Add(kind.Name, changed);
+        }
+    }
+
+    /// <returns>The rows of a record in their order.</returns>
+    private async Task<List<Row>> RowsAsync(NpgsqlConnection connection, string entity, RowKind kind, Guid record, CancellationToken cancel)
+    {
+        string[] keys = [Sql.Id, Sql.Position];
+        await using var command = Command(
+            $"{Select(Sql.RowsOf(entity, kind.Name), keys, kind.Fields)} WHERE {Own}.{Sql.Record} = $1 ORDER BY {Own}.{Sql.Position}", [record], connection);
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var rows = new List<Row>();
+        while (await reader.ReadAsync(cancel))
+        {
+            var (values, references) = Read(reader, keys.Length, kind.Fields);
+            rows.Add(new Row(reader.GetGuid(0), reader.GetInt32(1), values, references));
+        }
+
+        return rows;
+    }
+
+    /// <summary>Selects records or rows together with the text of each record that they refer to, which stands after their own columns.</summary>
+    /// <param name="table">The name of an entity, or of the table of rows.</param>
+    /// <param name="keys">The columns that stand before those of the fields.</param>
+    /// <param name="last">What stands after all else, if anything does.</param>
+    private string Select(string table, IEnumerable<string> keys, IReadOnlyList<Field> fields, string? last = null)
     {
         var references = ReferencesAmong(fields);
-        var columns = fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Version).Prepend(Sql.Id).Select(column => $"{Own}.{column}")
+        var columns = keys.Concat(fields.Select(field => Sql.Column(field.Name))).Select(column => $"{Own}.{column}")
             .Concat(references.Select(field => TextOf(field.To!, Joined(field))));
         var joins = references.Select(field => $" LEFT JOIN {_sql.Table(field.To!)} {Joined(field)} ON {Joined(field)}.{Sql.Id} = {Own}.{Sql.Column(field.Name)}");
-        return $"SELECT {string.Join(", ", columns)} FROM {_sql.Table(entity)} {Own}{string.Concat(joins)}";
+        return $"SELECT {string.Join(", ", last is null ? columns : columns.Append(last))} FROM {_sql.Table(table)} {Own}{string.Concat(joins)}";
     }
 
     private static List<Field> ReferencesAmong(IReadOnlyList<Field> fields) => [.. fields.Where(field => field.Type == FieldType.Reference)];
@@ -208,31 +326,38 @@ public sealed class Records
         };
     }
 
-    private static async Task<Record> FoundAsync(NpgsqlCommand command, IReadOnlyList<Field> fields, IReadOnlyList<Field> references, CancellationToken cancel)
+    private static async Task GoToRecordAsync(NpgsqlDataReader reader, CancellationToken cancel)
     {
-        await using var reader = await command.ExecuteReaderAsync(cancel);
-        return await reader.ReadAsync(cancel) ? Read(reader, fields, references) : throw new RefusedRecordException(Refusal.NotFound, []);
+        if (!await reader.ReadAsync(cancel))
+        {
+            throw new RefusedRecordException(Refusal.NotFound, []);
+        }
     }
 
-    /// <summary>Reads the columns that <see cref="ColumnsOf"/> names, or those of <see cref="Select"/> when there are references.</summary>
-    private static Record Read(NpgsqlDataReader reader, IReadOnlyList<Field> fields, IReadOnlyList<Field> references)
+    /// <summary>Reads what <see cref="Select"/> gives of the fields.</summary>
+    /// <param name="first">Where their columns begin.</param>
+    private static (Dictionary<string, string?> Values, Dictionary<string, string> References) Read(NpgsqlDataReader reader, int first, IReadOnlyList<Field> fields)
     {
-        var values = fields.Index().ToDictionary(field => field.Item.Name, field => Entry.TextOf(reader.GetValue(field.Index + 2)));
-        return new Record(
-            new RecordVersion(reader.GetGuid(0), reader.GetInt64(1)),
-            values,
-            references.Index().Where(field => values[field.Item.Name] is not null).ToDictionary(field => field.Item.Name, field => reader.GetString(field.Index + 2 + fields.Count)));
+        var values = ValuesOf(reader, first, fields);
+        return (values, ReferencesAmong(fields).Index().Where(field => values[field.Item.Name] is not null)
+            .ToDictionary(field => field.Item.Name, field => reader.GetString(first + fields.Count + field.Index)));
     }
+
+    private static Dictionary<string, string?> ValuesOf(NpgsqlDataReader reader, int first, IReadOnlyList<Field> fields) =>
+        fields.Index().ToDictionary(field => field.Item.Name, field => Entry.TextOf(reader.GetValue(first + field.Index)));
 
     private Entity Allowed(Person person, RecordAction action, string entity) =>
         _application.May(person.Roles, action, entity) ? _application.Entities[entity] : throw new RefusedRecordException(Refusal.NotAllowed, []);
 
-    private async Task<Dictionary<string, object?>> CheckedAsync(string entity, Guid id, IEnumerable<Field> fields, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel)
+    /// <param name="id">The record that it is for.</param>
+    /// <returns>What the database is to keep for each field, and for each row of each kind.</returns>
+    private async Task<(Dictionary<string, object?> Values, Dictionary<string, CheckedRows> Rows)> CheckedAsync(
+        string entity, Guid id, IReadOnlyList<Field> fields, IReadOnlyList<RowKind> kinds, EnteredRecord entered, CancellationToken cancel)
     {
-        var (values, problems) = Entry.Read(fields, entered);
+        var (values, problems) = Entry.Read(fields, entered.Values);
 
         // Asked here too, so that a value that is taken is told together with all else that is wrong.
-        foreach (var field in _application.Entities[entity].Fields.Where(field => field.Unique && values.GetValueOrDefault(field.Name) is not null))
+        foreach (var field in fields.Where(field => field.Unique && values[field.Name] is not null))
         {
             await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} <> $2", [values[field.Name], id]);
             if (await command.ExecuteScalarAsync(cancel) is not null)
@@ -241,27 +366,40 @@ public sealed class Records
             }
         }
 
-        // No record ever goes away, so one that is there now still is when this is written.
-        foreach (var field in ReferencesAmong(_application.Entities[entity].Fields).Where(field => values.GetValueOrDefault(field.Name) is not null))
+        var referring = ReferencesAmong(fields).Select(field => (Field: field, Value: values[field.Name], Row: (RowPlace?)null)).ToList();
+        problems.AddRange(entered.Rows.Keys.Except(kinds.Select(kind => kind.Name)).Select(name => new FieldProblem(name, FieldProblemCode.Unknown)));
+        var rows = new Dictionary<string, CheckedRows>();
+        foreach (var kind in kinds)
         {
-            await using var command = Command($"SELECT 1 FROM {_sql.Table(field.To!)} WHERE {Sql.Id} = $1", [values[field.Name]]);
-            if (await command.ExecuteScalarAsync(cancel) is null)
-            {
-                problems.Add(new FieldProblem(field.Name, FieldProblemCode.NotARecord));
-            }
+            var own = entered.Rows.GetValueOrDefault(kind.Name, []);
+            var (read, wrong) = Entry.Read(kind, own);
+            problems.AddRange(wrong);
+            rows.Add(kind.Name, [.. read.Select((row, index) => (own[index].Id, row))]);
+            referring.AddRange(read.SelectMany((row, index) => ReferencesAmong(kind.Fields).Select(field => (field, row[field.Name], (RowPlace?)new RowPlace(kind.Name, index)))));
         }
 
-        return problems.Count == 0 ? values : throw new RefusedRecordException(Refusal.Values, problems);
+        // No record ever goes away, so one that is there now still is when this is written.
+        foreach (var group in referring.Where(reference => reference.Value is not null).GroupBy(reference => reference.Field.To!))
+        {
+            var there = new HashSet<Guid>();
+            await using var command = Command($"SELECT {Sql.Id} FROM {_sql.Table(group.Key)} WHERE {Sql.Id} = ANY ($1)", [group.Select(reference => (Guid)reference.Value!).Distinct().ToArray()]);
+            await using var reader = await command.ExecuteReaderAsync(cancel);
+            while (await reader.ReadAsync(cancel))
+            {
+                there.Add(reader.GetGuid(0));
+            }
+
+            problems.AddRange(group.Where(reference => !there.Contains((Guid)reference.Value!))
+                .Select(reference => new FieldProblem(reference.Field.Name, FieldProblemCode.NotARecord, reference.Row)));
+        }
+
+        return problems.Count == 0 ? (values, rows) : throw new RefusedRecordException(Refusal.Values, problems);
     }
 
-    /// <summary>Writes a record together with its entry in the history.</summary>
-    /// <param name="batch">In a transaction, so that both are written or neither.</param>
-    private async Task WriteAsync(NpgsqlBatch batch, string sql, IEnumerable<object?> values, NpgsqlBatchCommand entry, CancellationToken cancel)
+    /// <summary>Writes a record together with its rows and its entry in the history.</summary>
+    /// <param name="batch">In a transaction, so that all of it is written or nothing.</param>
+    private async Task WriteAsync(NpgsqlBatch batch, CancellationToken cancel)
     {
-        var record = new NpgsqlBatchCommand(sql);
-        Add(record.Parameters, values);
-        batch.BatchCommands.Add(record);
-        batch.BatchCommands.Add(entry);
         try
         {
             await batch.ExecuteNonQueryAsync(cancel);
@@ -271,6 +409,22 @@ public sealed class Records
             // Somebody else wrote the same value after it was checked.
             throw new RefusedRecordException(Refusal.Values, [new FieldProblem(field, FieldProblemCode.Taken)]);
         }
+    }
+
+    /// <param name="keys">The columns that are no fields, and what they get.</param>
+    private NpgsqlBatchCommand Insert(string table, (string Column, object Value)[] keys, Dictionary<string, object?> values) => Part(
+        $"INSERT INTO {_sql.Table(table)} ({string.Join(", ", keys.Select(key => key.Column).Concat(values.Keys.Select(Sql.Column)))}) VALUES ({string.Join(", ", Enumerable.Range(1, keys.Length + values.Count).Select(place => $"${place}"))})",
+        [.. keys.Select(key => key.Value), .. values.Values]);
+
+    private NpgsqlBatchCommand Update(string table, Guid id, IReadOnlyList<(string Column, object? Value)> values) => Part(
+        $"UPDATE {_sql.Table(table)} SET {string.Join(", ", values.Select((value, index) => $"{value.Column} = ${index + 2}"))} WHERE {Sql.Id} = $1",
+        [id, .. values.Select(value => value.Value)]);
+
+    private static NpgsqlBatchCommand Part(string sql, IEnumerable<object?> values)
+    {
+        var command = new NpgsqlBatchCommand(sql);
+        Add(command.Parameters, values);
+        return command;
     }
 
     /// <param name="connection">The one whose transaction it belongs to, if there is one.</param>
@@ -295,7 +449,27 @@ public sealed record RecordVersion(Guid Id, long Version);
 
 /// <param name="Values">The value of each field, or null when it has none. That of a reference is the id of the other record.</param>
 /// <param name="References">What people see of each record that this one refers to, by the field that does.</param>
-public sealed record Record(RecordVersion Version, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References);
+public record Record(RecordVersion Version, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References);
+
+/// <summary>A record with all that belongs to it.</summary>
+/// <param name="Title">What people see of it where another refers to it, or nothing when its entity does not say that.</param>
+/// <param name="Rows">Those of each kind in their order.</param>
+public sealed record FullRecord(
+    RecordVersion Version, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References, string Title, IReadOnlyDictionary<string, IReadOnlyList<Row>> Rows)
+    : Record(Version, Values, References);
+
+/// <param name="Position">Its place among the others of its record. Between two there can be a gap.</param>
+/// <param name="Values">As those of a record.</param>
+/// <param name="References">As those of a record.</param>
+public sealed record Row(Guid Id, int Position, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References);
+
+/// <param name="Values">What was entered for each field, by its name.</param>
+/// <param name="Rows">All rows of each kind, by its name.</param>
+public sealed record EnteredRecord(IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, IReadOnlyList<EnteredRow>> Rows);
+
+/// <param name="Values">What was entered for each field. One that is not in it is empty.</param>
+/// <param name="Id">The row that it is, or null when it is a new one.</param>
+public sealed record EnteredRow(IReadOnlyDictionary<string, string?> Values, Guid? Id = null);
 
 /// <param name="Text">What people see of it.</param>
 public sealed record FoundRecord(Guid Id, string Text);

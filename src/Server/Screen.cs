@@ -44,7 +44,14 @@ internal static class Screen
         app.MapGet($"/{application.Name}/{{site}}/{{page?}}", (HttpContext context, string site, string? page) => WhenSignedInAsync(context, () =>
             application.Sites.TryGetValue(site, out var found) && (page is null || found.Pages.Contains(page))
                 ? ShowAsync(context, html)
-                : SayAsync(context, StatusCodes.Status404NotFound, words => (words.NoPage, words.ToFirstPage))));
+                : SayNoPageAsync(context)));
+
+        // One record, the form that changes it, and the one that adds one.
+        foreach (var rest in (string[])["{id:guid}", "{id:guid}/change", "new"])
+        {
+            app.MapGet($"/{application.Name}/{{site}}/{{page}}/{rest}", (HttpContext context, string site, string page) => WhenSignedInAsync(context, () =>
+                application.Sites.TryGetValue(site, out var found) && application.OpenedFrom(found).Contains(page) ? ShowAsync(context, html) : SayNoPageAsync(context)));
+        }
     }
 
     /// <summary>A page that goes nowhere by itself, in the language of the browser as far as Slipway speaks it.</summary>
@@ -55,6 +62,9 @@ internal static class Screen
         context.Response.StatusCode = status;
         return WriteAsync(context, $"""<!doctype html><html lang="{words.Language}"><title>Slipway</title><h1>{what}</h1><p><a href="/">{link}</a></p></html>""");
     }
+
+    private static Task SayNoPageAsync(HttpContext context) =>
+        SayAsync(context, StatusCodes.Status404NotFound, words => (words.NoPage, words.ToFirstPage));
 
     // The way back is the address that was asked for, which begins with that of this application. A link cannot name another.
     private static Task WhenSignedInAsync(HttpContext context, Func<Task> go) =>

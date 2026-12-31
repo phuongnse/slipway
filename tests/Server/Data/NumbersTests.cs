@@ -52,7 +52,7 @@ public sealed class NumbersTests : IAsyncLifetime
 
         await Assert.ThrowsAsync<RefusedRecordException>(() => AddAsync(records, "A1"));
         // The database knows nobody with this id, so this fails only after the number was counted.
-        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => records.CreateAsync(_all with { Id = Guid.NewGuid() }, "company", Companies.Entered(("code", "B2")), Cancel));
+        await Assert.ThrowsAsync<Npgsql.PostgresException>(() => records.CreateAsync(_all with { Id = Guid.NewGuid() }, "company", Companies.Record(("code", "B2")), Cancel));
         await AddAsync(records, "C3");
 
         Assert.Equal(["1", "2"], await NumbersAsync(records));
@@ -104,9 +104,9 @@ public sealed class NumbersTests : IAsyncLifetime
         var made = await AddAsync(records, "A1");
 
         FieldProblem[] expected = [new("number", FieldProblemCode.Unknown)];
-        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => records.CreateAsync(_all, "company", Companies.Entered(("code", "B2"), ("number", "7")), Cancel))).Problems);
-        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => records.UpdateAsync(_all, "company", made, Companies.Entered(("number", "7")), Cancel))).Problems);
-        await records.UpdateAsync(_all, "company", made, Companies.Entered(("code", "A2")), Cancel);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => records.CreateAsync(_all, "company", Companies.Record(("code", "B2"), ("number", "7")), Cancel))).Problems);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => records.UpdateAsync(_all, "company", made, Companies.Record(("number", "7")), Cancel))).Problems);
+        await records.UpdateAsync(_all, "company", made, Companies.Record(("code", "A2")), Cancel);
 
         Assert.Equal(["1"], await NumbersAsync(records));
     }
@@ -123,7 +123,7 @@ public sealed class NumbersTests : IAsyncLifetime
 
     private Task<Records> FitAsync(string format) => _opened.FitAsync(Companies.With(Companies.Code, Companies.Number(format)), Cancel);
 
-    private static Task<RecordVersion> AddAsync(Records records, string code) => records.CreateAsync(_all, "company", Companies.Entered(("code", code)), Cancel);
+    private static Task<RecordVersion> AddAsync(Records records, string code) => records.CreateAsync(_all, "company", Companies.Record(("code", code)), Cancel);
 
     /// <returns>The numbers of all records, as a list sorted by them has them.</returns>
     private static async Task<IEnumerable<string?>> NumbersAsync(Records records, bool descending = false) =>

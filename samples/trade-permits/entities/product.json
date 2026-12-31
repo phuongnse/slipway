@@ -1,5 +1,6 @@
 {
   "label": { "vi": "Mặt hàng", "en": "Product" },
+  "shownBy": ["code", "name"],
   "fields": [
     {
       "name": "code",

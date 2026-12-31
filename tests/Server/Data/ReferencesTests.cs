@@ -38,7 +38,7 @@ public sealed class ReferencesTests : IAsyncLifetime
         Assert.Equal(Companies.Entered(("holder", $"{one}"), ("agent", $"{other}")), found.Values);
         Assert.Equal(new Dictionary<string, string> { ["holder"] = "A1 · 77", ["agent"] = "B2" }, found.References);
 
-        await _records.UpdateAsync(_all, "permit", made, Companies.Entered(("holder", $"{other}"), ("agent", "")), Cancel);
+        await _records.UpdateAsync(_all, "permit", made, Companies.Record(("holder", $"{other}"), ("agent", "")), Cancel);
         var listed = Assert.Single((await _records.ListAsync(_all, "permit", cancel: Cancel)).Records);
         Assert.Equal(Companies.Entered(("holder", $"{other}"), ("agent", null)), listed.Values);
         Assert.Equal(new Dictionary<string, string> { ["holder"] = "B2" }, listed.References);
@@ -54,7 +54,7 @@ public sealed class ReferencesTests : IAsyncLifetime
 
         FieldProblem[] expected = [new("holder", FieldProblemCode.NotARecord)];
         Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => AddPermitAsync(("holder", value)))).Problems);
-        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => _records.UpdateAsync(_all, "permit", made, Companies.Entered(("holder", value)), Cancel))).Problems);
+        Assert.Equal(expected, (await Assert.ThrowsAsync<RefusedRecordException>(() => _records.UpdateAsync(_all, "permit", made, Companies.Record(("holder", value)), Cancel))).Problems);
         await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(_database, $"UPDATE {Companies.Table("permit")} SET holder = gen_random_uuid()"));
         // Nor does a record go away that another one refers to.
         await Assert.ThrowsAsync<PostgresException>(() => Postgres.RunAsync(_database, $"DELETE FROM {Companies.Table("company")}"));
@@ -65,7 +65,7 @@ public sealed class ReferencesTests : IAsyncLifetime
     {
         // Were it not so, two records that refer to each other could not be changed at once: each would wait for the other.
         _records = await _opened.FitAsync(Companies.WithPermits([.. _company, Companies.Name with { Required = false }], ["code"], Companies.To("holder", "company"), Companies.To("agent", "company")), Cancel);
-        var company = await _records.CreateAsync(_all, "company", Companies.Entered(("code", "A1")), Cancel);
+        var company = await _records.CreateAsync(_all, "company", Companies.Record(("code", "A1")), Cancel);
 
         // The change stops where it writes its history, and so goes on holding the record.
         await using var stop = NpgsqlDataSource.Create(_database);
@@ -77,7 +77,7 @@ public sealed class ReferencesTests : IAsyncLifetime
             CREATE TRIGGER wait BEFORE INSERT ON slipway.history FOR EACH ROW WHEN (NEW.entity = 'company') EXECUTE FUNCTION slipway.wait();
             """, holding);
         await hold.ExecuteNonQueryAsync(Cancel);
-        var change = _records.UpdateAsync(_all, "company", company, Companies.Entered(("name", "New")), Cancel);
+        var change = _records.UpdateAsync(_all, "company", company, Companies.Record(("name", "New")), Cancel);
         while ((await Postgres.ReadAsync(_database, "SELECT pid::text FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND database = (SELECT oid FROM pg_database WHERE datname = current_database())")).Count == 0)
         {
             await Task.Delay(10, Cancel);
@@ -181,7 +181,7 @@ public sealed class ReferencesTests : IAsyncLifetime
     private Task<Records> FitAsync(params Field[] permit) => _opened.FitAsync(Companies.WithPermits(_company, ["code", "taxCode"], permit), Cancel);
 
     private async Task<Guid> AddCompanyAsync(string code, string? taxCode = null) =>
-        (await _records.CreateAsync(_all, "company", Companies.Entered(("code", code), ("taxCode", taxCode)), Cancel)).Id;
+        (await _records.CreateAsync(_all, "company", Companies.Record(("code", code), ("taxCode", taxCode)), Cancel)).Id;
 
-    private Task<RecordVersion> AddPermitAsync(params (string Field, string? Value)[] values) => _records.CreateAsync(_all, "permit", Companies.Entered(values), Cancel);
+    private Task<RecordVersion> AddPermitAsync(params (string Field, string? Value)[] values) => _records.CreateAsync(_all, "permit", Companies.Record(values), Cancel);
 }

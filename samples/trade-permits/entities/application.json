@@ -1,5 +1,6 @@
 {
   "label": { "vi": "Đơn xin phép", "en": "Application" },
+  "shownBy": ["number"],
   "fields": [
     {
       "name": "number",
@@ -20,6 +21,31 @@
       "type": "reference",
       "to": "programme",
       "required": true
+    }
+  ],
+  "rows": [
+    {
+      "name": "lines",
+      "label": { "vi": "Mặt hàng", "en": "Products" },
+      "required": true,
+      "fields": [
+        {
+          "name": "product",
+          "label": { "vi": "Mặt hàng", "en": "Product" },
+          "type": "reference",
+          "to": "product",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "quantity",
+          "label": { "vi": "Số lượng (kg)", "en": "Quantity (kg)" },
+          "type": "integer",
+          "required": true,
+          "min": 1,
+          "max": 1000000000
+        }
+      ]
     }
   ]
 }

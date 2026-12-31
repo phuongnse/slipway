@@ -1,35 +1,65 @@
 import { Button, Divider, Drawer, Flex, Grid, Layout, Menu, Result, Spin, Typography } from 'antd'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
-import { loadSite, type Failed } from './api'
+import { loadSite } from './api'
 import { Look } from './Look'
+import { NoPage, Problem } from './Problem'
+import { RecordPage } from './RecordPage'
 import { RecordTable } from './RecordTable'
 import type { PageView } from './server'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
 /** Before the server has said how a site looks, and for somebody who has none. */
-const plain = { label: 'Slipway', language: navigator.language.split('-')[0], color: null, pages: [] }
+const plain = { label: 'Slipway', language: navigator.language.split('-')[0], color: null, pages: [], recordPages: [] }
 
 /** One site as the server says that this person sees it, with one of its pages open. */
-export function Site({ application = '', site = '', page }: { application?: string; site?: string; page?: string }) {
+export function Site({
+  application = '',
+  site = '',
+  page,
+  record,
+  change,
+}: {
+  application?: string
+  site?: string
+  page?: string
+  /** The id of the one record that is open, or "new" for one that is to be added. */
+  record?: string
+  change: boolean
+}) {
   const load = useCallback(async () => (site ? await loadSite(application, site) : plain), [application, site])
   const { value = plain, problem, loading, again } = useLoaded(load)
   const { label, pages } = value
-  const open = page === undefined ? pages[0] : pages.find(({ name }) => name === page)
+  const address = `/${application}/${site}`
+  const open = page === undefined ? pages[0] : (record ? value.recordPages : pages).find(({ name }) => name === page)
+  // Where somebody is in the menu, which has no page of a single record: at the table that opens it.
+  const at = record ? pages.find(({ content }) => content.some(({ opens }) => opens === page)) : open
   useEffect(() => {
     document.title = open ? `${open.label} · ${label}` : label
   }, [open, label])
   return (
     <Look language={value.language} own={value.color}>
-      <Frame label={label} pages={pages} open={open} address={`/${application}/${site}`}>
+      <Frame label={label} pages={pages} open={at} address={address}>
         {loading ? (
           <Spin />
         ) : problem ? (
           <Problem problem={problem} again={again} />
+        ) : open && record ? (
+          <RecordPage
+            part={open.content[0]!}
+            application={application}
+            site={label}
+            address={`${address}/${open.name}`}
+            list={`${address}/${at?.name}`}
+            id={record === 'new' ? undefined : record}
+            change={change}
+          />
         ) : open ? (
-          <Content page={open} application={application} />
+          <Content page={open} application={application} site={address} />
+        ) : pages.length > 0 ? (
+          <NoPage />
         ) : (
-          <Nothing here={pages.length > 0} />
+          <NothingYet />
         )}
       </Frame>
     </Look>
@@ -99,7 +129,7 @@ function Frame({
           placement="left"
           size={280}
           title={words.menu}
-          // In its place in the page, for the reason that RecordForm gives, and still over all of the window.
+          // In its place in the page, for the reason that RecordDialog gives, and still over all of the window.
           getContainer={false}
           rootStyle={{ position: 'fixed' }}
           styles={{ body: { padding: 0 } }}
@@ -111,33 +141,19 @@ function Frame({
   )
 }
 
-const Content = ({ page, application }: { page: PageView; application: string }) => (
+const Content = ({ page, application, site }: { page: PageView; application: string; site: string }) => (
   <>
     <Typography.Title>{page.label}</Typography.Title>
     <Flex vertical gap="large">
       {page.content.map((table) => (
-        <RecordTable key={table.entity} table={table} application={application} />
+        <RecordTable key={table.entity} table={table} application={application} site={site} />
       ))}
     </Flex>
   </>
 )
 
-function Nothing({ here }: { here: boolean }) {
+/** For somebody who has no use of any page. */
+function NothingYet() {
   const words = useWords()
-  return here ? (
-    <Result title={words.noPage} extra={<a href="/">{words.toFirstPage}</a>} />
-  ) : (
-    <Result title={words.nothingForYou} />
-  )
-}
-
-function Problem({ problem, again }: { problem: Failed; again: () => void }) {
-  const words = useWords()
-  return (
-    <Result
-      status="error"
-      title={words.failed[problem.reason]}
-      extra={<Button onClick={again}>{words.again}</Button>}
-    />
-  )
+  return <Result title={words.nothingForYou} />
 }

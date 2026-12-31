@@ -17,7 +17,7 @@ const darkerUnderTheMouse: MappingAlgorithm = (seed, map = theme.defaultAlgorith
 })
 
 /** After the label, so that all labels begin at the same edge. A screen reader hears it from the field itself. */
-const markAfter = (label: ReactNode, { required }: { required: boolean }) => (
+export const markAfter = (label: ReactNode, { required }: { required: boolean }) => (
   <>
     {label}
     {required && (
@@ -67,6 +67,10 @@ export function Look({ language, own, children }: { language: string; own?: stri
             // As much space at the sides as the page below has: the button at the right ends where the tables end,
             // and on a narrow screen the bar and the page begin at the same edge.
             headerPadding: '0 24px',
+          },
+          Descriptions: {
+            // As dark as other text that is not the main one. That of Ant Design is too pale to be read on white.
+            labelColor: 'rgba(0, 0, 0, 0.65)',
           },
           Table: {
             // More records at once.
