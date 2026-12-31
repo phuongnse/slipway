@@ -1,5 +1,4 @@
 {
   "label": { "vi": "Văn phòng", "en": "Office" },
-  "pages": ["companies"],
-  "theme": { "color": "#453b8f" }
+  "pages": ["companies"]
 }

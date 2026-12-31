@@ -6,14 +6,14 @@ namespace Slipway.Server;
 /// A site as one person sees it, in one language. The browser draws just this: what the person may not see or do is not
 /// in it. That spares them buttons that would be refused. It protects nothing, which the records do themselves.
 /// </summary>
-/// <param name="Color">The main colour. White text on it can be read, and so can text of this colour on white.</param>
+/// <param name="Color">The main colour, or null when the site has none of its own. White text on it can be read, and so can text of this colour on white.</param>
 /// <param name="Pages">In the order of the menu, and none when the person has no use of the site.</param>
-internal sealed record SiteView(string Label, string Language, string Color, IReadOnlyList<PageView> Pages)
+internal sealed record SiteView(string Label, string Language, string? Color, IReadOnlyList<PageView> Pages)
 {
     public static SiteView Of(Application application, Site site, IReadOnlyList<string> roles, string language) => new(
         site.Label[language],
         language,
-        site.Theme.Color,
+        site.Theme?.Color,
         [.. site.Pages
             .Select(name => new PageView(name, application.Pages[name].Label[language], [.. application.Pages[name].Content
                 .Where(table => application.May(roles, RecordAction.Read, table.Of))

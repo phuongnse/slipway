@@ -20,9 +20,9 @@ internal sealed class OpenPage : IAsyncDisposable
 
     public ILocator Dialog => Page.GetByRole(AriaRole.Dialog);
 
-    public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB")
+    public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB", int width = 1280)
     {
-        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language });
+        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, ViewportSize = new() { Width = width, Height = 720 } });
         // The browser says by itself that it blocked a style, but not which one.
         await context.AddInitScriptAsync("document.addEventListener('securitypolicyviolation', blocked => console.error('Blocked by ' + blocked.effectiveDirective + ': ' + blocked.sample))");
         var page = await context.NewPageAsync();
@@ -62,6 +62,16 @@ internal sealed class OpenPage : IAsyncDisposable
         }
 
         await Dialog.GetByRole(AriaRole.Button, new() { Name = "Save", Exact = true }).ClickAsync();
+    }
+
+    /// <summary>Signs in somebody whose account is called as the role that they have.</summary>
+    public static async Task<OpenPage> WithRoleAsync(Installation slipway, string account, string language = "en-GB", int width = 1280)
+    {
+        // Slipway gives roles only to people whom it has seen.
+        using (await slipway.SignedInAsync(account, account))
+        {
+            return await SignInAsync(slipway, account, language, width);
+        }
     }
 
     /// <summary>The browser itself found nothing wrong, such as something that the policy of the page forbids.</summary>
