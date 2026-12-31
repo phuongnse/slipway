@@ -63,11 +63,12 @@ public sealed class People
         return id;
     }
 
-    public async Task EndSessionAsync(Guid session, CancellationToken cancel = default)
+    /// <summary>Ends a session. Nothing can cancel that, or whoever signs out and closes the browser at once would stay signed in.</summary>
+    public async Task EndSessionAsync(Guid session)
     {
         await using var command = _source.CreateCommand("DELETE FROM slipway.session WHERE id = $1");
         Add(command, session);
-        await command.ExecuteNonQueryAsync(cancel);
+        await command.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
     /// <returns>Whose session it is, with the roles that they have now, or null when there is no such session.</returns>

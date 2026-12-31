@@ -69,7 +69,7 @@ internal static partial class SignIn
     {
         if (context.User.FindFirst(SessionClaim) is { } session)
         {
-            await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value), context.RequestAborted);
+            await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value));
         }
 
         await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
