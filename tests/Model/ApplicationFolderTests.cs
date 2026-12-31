@@ -71,7 +71,7 @@ public sealed class ApplicationFolderTests : IDisposable
         { Office, Site("[\"companies\"]", "purple"), ProblemCode.Value, "/theme/color" },
         // White on it has a contrast of 4.48, and 4.54 on the next darker gray.
         { Office, Site("[\"companies\"]", "#777777"), ProblemCode.Value, "/theme/color" },
-        { Office, $$"""{ {{Label}}, "pages": ["companies"] }""", ProblemCode.Missing, "" },
+        { Office, $$"""{ {{Label}}, "pages": ["companies"], "theme": { } }""", ProblemCode.Missing, "/theme" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },
         { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
@@ -98,7 +98,7 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal("company", table.Of);
         Assert.Equal([RecordAction.Create, RecordAction.Update], table.Actions);
         var office = Assert.Single(application.Sites);
-        Assert.Equal(("office", "Văn phòng", "#453b8f"), (office.Key, office.Value.Label["vi"], office.Value.Theme.Color));
+        Assert.Equal(("office", "Văn phòng", null), (office.Key, office.Value.Label["vi"], office.Value.Theme));
         Assert.Equal(["companies"], office.Value.Pages);
         Assert.Equal([RecordAction.Read], Assert.Single(application.Roles["officer"].Records).May);
         Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["programme-keeper"].Records).May);
@@ -107,13 +107,17 @@ public sealed class ApplicationFolderTests : IDisposable
     [Fact]
     public void What_need_not_be_said_is_left_out()
     {
-        var (application, problems) = Read(_files);
+        var (application, problems) = Read(new(_files) { [Office] = $$"""{ {{Label}}, "pages": ["companies"] }""" });
 
         Assert.Empty(problems);
-        var field = Assert.Single(application!.Entities["company"].Fields);
+        Assert.Null(application!.Sites["office"].Theme);
+        var field = Assert.Single(application.Entities["company"].Fields);
         Assert.Equal((false, false, null), (field.Required, field.Unique, field.MaxLength));
         Assert.Empty(Assert.Single(application.Pages["companies"].Content).Actions);
     }
+
+    [Fact]
+    public void A_site_can_have_a_main_colour_of_its_own() => Assert.Equal("#453b8f", Read(_files).Application!.Sites["office"].Theme!.Color);
 
     [Theory]
     [MemberData(nameof(Mistakes))]

@@ -191,7 +191,7 @@ public static partial class ApplicationFolder
         private Site Site(JsonPlace file) => file.Object(site => new Site(
             site.Required("label", Label, _noLabel),
             site.Required("pages", pages => pages.Set(PageOf), []),
-            site.Required("theme", theme => theme.Object(looks => new Theme(looks.Required("color", Color, ""))), new Theme(""))));
+            site.Optional("theme", theme => theme.Object(looks => new Theme(looks.Required("color", Color, ""))), (Theme?)null)));
 
         private string PageOf(JsonPlace place)
         {

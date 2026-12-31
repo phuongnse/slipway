@@ -36,7 +36,8 @@ public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyLi
 public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions);
 
 /// <summary>Pages that belong together, in the order of the menu, and how they look. Whoever can use something on one of them can open it.</summary>
-public sealed record Site(IReadOnlyDictionary<string, string> Label, IReadOnlyList<string> Pages, Theme Theme);
+/// <param name="Theme">What is its own in how it looks, or null when it looks as Slipway does by default.</param>
+public sealed record Site(IReadOnlyDictionary<string, string> Label, IReadOnlyList<string> Pages, Theme? Theme);
 
 /// <summary>How a site looks, in words that hold whatever it is drawn with.</summary>
 /// <param name="Color">The main colour, such as #453b8f. White and it can be read on each other.</param>

@@ -155,16 +155,8 @@ public sealed class CompaniesTests : IAsyncLifetime
         stranger.HasNoComplaints();
     }
 
-    /// <summary>Somebody whose account is called as the role that they have.</summary>
-    private async Task<OpenPage> OpenAsync(string account, string language = "en-GB", Installation? slipway = null)
-    {
-        // Slipway gives roles only to people whom it has seen.
-        slipway ??= _slipway;
-        using (await slipway.SignedInAsync(account, account))
-        {
-            return await OpenPage.SignInAsync(slipway, account, language);
-        }
-    }
+    private Task<OpenPage> OpenAsync(string account, string language = "en-GB", Installation? slipway = null) =>
+        OpenPage.WithRoleAsync(slipway ?? _slipway, account, language);
 
     private static string Company(string code, string name) =>
         $"""INSERT INTO "app-trade-permits".company VALUES (gen_random_uuid(), 1, '{code}', '{name}');""";
