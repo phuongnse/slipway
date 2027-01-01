@@ -59,9 +59,9 @@ export function RecordTable({
               align: alignOf(field),
               render: (_, record) =>
                 opens && index === 0 ? (
-                  <a href={`${site}/${opens}/${record.id}`}>{shown(field, record) ?? words.open}</a>
+                  <a href={`${site}/${opens}/${record.id}`}>{shown(field, record, words) ?? words.open}</a>
                 ) : (
-                  shown(field, record)
+                  shown(field, record, words)
                 ),
               sorter: sortedBy.includes(field.name),
               sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,

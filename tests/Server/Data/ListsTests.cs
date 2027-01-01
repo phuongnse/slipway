@@ -173,9 +173,11 @@ public sealed class ListsTests : IAsyncLifetime
         var one = Assert.Single((await IndexesAsync()).Except(without));
         Assert.Contains("WHERE", one, StringComparison.Ordinal);
 
-        // The same condition needs no other one, whatever else is asked about the person.
-        await _opened.FitAsync(With("days == 7", "days == 7 and by == currentUser()", "by == currentUser()"), Cancel);
-        Assert.Equal([one], (await IndexesAsync()).Except(without));
+        // The same condition needs no other one. What belongs to the person is found by the field that says so.
+        await _opened.FitAsync(With("days == 7", "days == 7 and by == currentUser()", "by == currentUser()", "by != currentUser()"), Cancel);
+        var two = (await IndexesAsync()).Except(without).ToList();
+        Assert.Equal((2, true), (two.Count, two.Contains(one)));
+        Assert.EndsWith("(by, _id)", two.Single(index => index != one), StringComparison.Ordinal);
 
         await _opened.FitAsync(With("days == 8"), Cancel);
         Assert.NotEqual(one, Assert.Single((await IndexesAsync()).Except(without)));

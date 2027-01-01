@@ -39,6 +39,10 @@ export interface Words {
   rowWas: Record<RowWas, string>
   /** Where there is no value. */
   nothing: string
+  /** In place of a record that the person may not see, where another refers to it. */
+  hidden: string
+  /** In place of whoever it was, where the person may not know that. */
+  somebodyElse: string
   range: (from: number, to: number, total: number) => string
   /** Of a field. Rows can be too many, and a field cannot. */
   wrong: Record<Exclude<FieldProblemCode, 'tooMany'>, (field: FieldView) => string>
@@ -76,6 +80,8 @@ export const en: Words = {
   recordAdded: 'Added',
   rowWas: { added: 'row added', changed: 'row changed', removed: 'row removed' },
   nothing: 'empty',
+  hidden: '(not for you to see)',
+  somebodyElse: 'Somebody else',
   range: (from, to, total) => `${from}–${to} of ${total}`,
   wrong: {
     unknown: () => 'This is no longer asked for. Load the page again.',

@@ -73,9 +73,10 @@ public sealed class IssuingTests : IAsyncLifetime
         await ShowsAsync(keeper, "To propose", "P1");
         await ShowsAsync(keeper, "To decide");
         // A new one is added among all.
-        await Expect(keeper.Button("Add")).ToBeHiddenAsync();
+        var add = keeper.Page.GetByRole(AriaRole.Link, new() { Name = "Add", Exact = true });
+        await Expect(add).ToBeHiddenAsync();
         await ShowsAsync(keeper, "Papers", "P1");
-        await Expect(keeper.Page.GetByRole(AriaRole.Link, new() { Name = "Add", Exact = true })).ToBeVisibleAsync();
+        await Expect(add).ToBeVisibleAsync();
 
         await ShowsAsync(keeper, "To propose", "P1");
         await keeper.Page.GetByRole(AriaRole.Link, new() { Name = "P1", Exact = true }).ClickAsync();

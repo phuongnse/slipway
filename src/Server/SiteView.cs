@@ -20,7 +20,8 @@ internal sealed record SiteView(string Label, string Language, string TimeZone, 
         PageView[] Of(IEnumerable<string> pages) =>
         [
             .. pages.Select(name => new PageView(name, application.Pages[name].Label[language], [.. application.Pages[name].Content.Index()
-                .Where(part => application.May(roles, RecordAction.Read, part.Item.Of))
+                .Where(part => application.GrantsOf(roles, RecordAction.Read, part.Item.Of) is { Count: > 0 } reading
+                    && (part.Item as Table)?.Only?.Fields.All(field => reading.All(grant => grant.IsAbout(field))) != false)
                 .Select(part => PartView.Of(application, part.Item, ListName.Of(name, part.Index, part.Item), roles, language))]))
                 .Where(page => page.Content.Count > 0),
         ];
@@ -41,7 +42,7 @@ internal enum Show
 /// <param name="Entity">Whose records it shows.</param>
 /// <param name="List">What the browser asks by for the records of a table that shows only some, or null when it shows all.</param>
 /// <param name="SortedBy">The fields by which a table can be sorted. It opens in the order of the first.</param>
-/// <param name="Fields">All that a record has.</param>
+/// <param name="Fields">All that a record has and that the person sees of some records at least.</param>
 /// <param name="Columns">The names of the fields that a table shows, in their order. None for a record.</param>
 /// <param name="Rows">The kinds of rows that a record has. A table does not show them.</param>
 /// <param name="Opens">The page on which records of the table are shown, added and changed, or null when the table does that itself.</param>
@@ -67,19 +68,24 @@ internal sealed record PartView(
         var entity = application.Entities[part.Of];
         var table = part as Table;
         var actions = table is null ? part.Actions : application.ActionsOf(table);
+        var reading = application.GrantsOf(roles, RecordAction.Read, part.Of);
+        var entering = application.GrantsOf(roles, RecordAction.Create, part.Of).Concat(application.GrantsOf(roles, RecordAction.Update, part.Of)).ToList();
         return new PartView(
             table is null ? Show.Record : Show.Table,
             part.Of,
             list,
             entity.Label[language],
-            entity.SortedBy,
-            [.. entity.Fields.Select(field => FieldView.Of(field, language))],
-            table?.Fields ?? [],
-            [.. entity.Rows.Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
+            [.. entity.SortedBy.Where(field => reading.All(grant => grant.IsAbout(field)))],
+            [.. entity.Fields.Where(field => IsSeen(field.Name))
+                .Select(field => FieldView.Of(field, language) is var view && entering.Count > 0 && !entering.Any(grant => grant.IsAbout(field.Name)) ? view with { Entered = false } : view)],
+            [.. (table?.Fields ?? []).Where(IsSeen)],
+            [.. entity.Rows.Where(rows => IsSeen(rows.Name)).Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
             table?.Opens,
             list is null && May(RecordAction.Create),
             May(RecordAction.Update),
             [.. ((part as SingleRecord)?.Workflows ?? []).Where(name => application.MayRun(roles, name)).Select(name => WorkflowView.Of(name, application.Workflows[name], entity, language))]);
+
+        bool IsSeen(string name) => reading.Any(grant => grant.IsAbout(name));
 
         bool May(RecordAction action) => actions.Contains(action) && application.May(roles, action, part.Of);
     }

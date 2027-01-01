@@ -10,8 +10,9 @@ namespace Slipway.Server.Data;
 internal static class SqlCondition
 {
     /// <param name="table">What the query calls the table of the records. An index needs no name for it.</param>
+    /// <param name="belongsTo">Writes whether the person belongs to what a field refers to, or with null to the record itself. Only a right asks that.</param>
     /// <returns>The condition, in which $1 is who is asking. All else stands in it as it is, or no index with the same condition would be used.</returns>
-    public static string Of(Expression condition, string? table = null)
+    public static string Of(Expression condition, string? table = null, Func<string?, string>? belongsTo = null)
     {
         return Of(condition.Root);
 
@@ -23,12 +24,22 @@ internal static class SqlCondition
             // PostgreSQL would count with a small one in fewer bytes than the columns have.
             WholeNode whole => $"({whole.Value.ToString(CultureInfo.InvariantCulture)})::bigint",
             NothingNode => "NULL",
-            FieldNode field => table is null ? Sql.Column(field.Name) : $"{table}.{Sql.Column(field.Name)}",
+            FieldNode field => Column(Sql.Column(field.Name)),
             CallNode { Name: Expression.CurrentUser } => "$1",
+            CallNode { Name: Expression.CurrentRecord } => Column(Sql.Id),
+            CallNode { Name: Expression.BelongsTo } belongs when belongsTo is not null => belongsTo(Expression.BelongingOf(belongs)),
             NotNode not => $"(NOT {Of(not.Operand)})",
+
+            // There is always somebody who asks. An index finds what = compares, and not what IS NOT DISTINCT FROM does.
+            PairNode { Joining: Joining.Same, Left: FieldNode field, Right: CallNode { Name: Expression.CurrentUser } } => IsPerson(field),
+            PairNode { Joining: Joining.Same, Left: CallNode { Name: Expression.CurrentUser }, Right: FieldNode field } => IsPerson(field),
             PairNode pair => $"({Of(pair.Left)} {SignOf(pair.Joining)} {Of(pair.Right)})",
             _ => throw new InvalidOperationException($"No condition has {node}."),
         };
+
+        string Column(string name) => table is null ? name : $"{table}.{name}";
+
+        string IsPerson(FieldNode field) => $"({Of(field)} = $1 AND {Of(field)} IS NOT NULL)";
     }
 
     private static string SignOf(Joining of) => of switch

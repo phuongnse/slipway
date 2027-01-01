@@ -55,10 +55,12 @@ internal static class History
         };
 
     /// <param name="application">Whose record it is, by its name.</param>
+    /// <param name="person">Who asks.</param>
+    /// <param name="tellsPeople">Whether they get to know who made a change that they did not make themselves.</param>
     /// <param name="page">Which page, from 0.</param>
     /// <returns>What happened to a record, the newest first, and how many entries there are on all pages. What the entity does not have any more is left out.</returns>
     public static async Task<(List<HistoryEntry> Entries, long Total)> ReadAsync(
-        NpgsqlConnection connection, string application, string name, Entity entity, Guid record, int page, int pageSize, CancellationToken cancel)
+        NpgsqlConnection connection, string application, string name, Entity entity, Guid record, Person person, bool tellsPeople, int page, int pageSize, CancellationToken cancel)
     {
         // By its key it finds them without looking at those of others. The rest only makes sure whose they are.
         const string Whose = "WHERE record = $1 AND application = $2 AND entity = $3";
@@ -66,7 +68,7 @@ internal static class History
         var total = (long)(await count.ExecuteScalarAsync(cancel))!;
         await using var command = Command(
             $"""
-            SELECT version, person.name, at, changes, workflow FROM slipway.history JOIN slipway.person ON person.id = history.person {Whose}
+            SELECT version, person.name, at, changes, workflow, person.id FROM slipway.history JOIN slipway.person ON person.id = history.person {Whose}
             ORDER BY version DESC LIMIT {pageSize} OFFSET {(long)page * pageSize}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
@@ -76,7 +78,7 @@ internal static class History
             var changes = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(3), _json)!;
             entries.Add(Only(entity, Fits, new HistoryEntry(
                 reader.GetInt64(0),
-                reader.GetString(1),
+                tellsPeople || reader.GetGuid(5) == person.Id ? reader.GetString(1) : null,
                 await reader.GetFieldValueAsync<DateTimeOffset>(2, cancel),
                 reader.GetInt64(0) == 1,
                 await reader.IsDBNullAsync(4, cancel) ? null : reader.GetString(4),
@@ -130,21 +132,21 @@ internal static class History
 }
 
 /// <summary>One change of a record. Each has the version that the record got by it.</summary>
-/// <param name="Person">What people call who made it, as they are called now.</param>
+/// <param name="Person">What people call who made it, as they are called now, or null when whoever asks may not know who it was.</param>
 /// <param name="Added">Whether it added the record.</param>
 /// <param name="Workflow">The name of the workflow that made it, or null when it was none.</param>
 /// <param name="Fields">Each field that got another value.</param>
 /// <param name="Rows">Of each kind, the rows that are not as they were.</param>
 public sealed record HistoryEntry(
     long Version,
-    string Person,
+    string? Person,
     DateTimeOffset At,
     bool Added,
     string? Workflow,
     IReadOnlyDictionary<string, Change> Fields,
     IReadOnlyDictionary<string, IReadOnlyList<RowChange>> Rows);
 
-/// <param name="References">What people see now of each record or person that a value refers to, by its id.</param>
+/// <param name="References">What people see now of each record or person that a value refers to, by its id. One that they may not see is not there.</param>
 /// <param name="Total">How many entries there are on all pages.</param>
 public sealed record HistoryPage(IReadOnlyList<HistoryEntry> Entries, IReadOnlyDictionary<string, string> References, long Total);
 

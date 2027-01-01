@@ -141,7 +141,7 @@ export function RecordForm({
       return {
         name: pathTo(field.name),
         errors: [],
-        warnings: isLost ? [words.youEntered(seen(field, value, texts))] : [],
+        warnings: isLost ? [words.youEntered(seen(field, value, texts, words))] : [],
       }
     })
 
