@@ -173,6 +173,7 @@ public sealed class WorkflowsTests : IAsyncLifetime
     {
         var application = Companies.With(fields);
         var company = application.Entities["company"];
+        var names = new Names(fields, "company", _ => null);
         return application with
         {
             Entities = new Dictionary<string, Entity> { ["company"] = company with { SortedBy = ["code"], UpdateWhen = Expression.Condition("status == 'new'", fields) } },
@@ -187,9 +188,9 @@ public sealed class WorkflowsTests : IAsyncLifetime
 
         Workflow Step(string requires, Ask[] asks, string status) => new(company.Label, "company", Expression.Condition(requires, fields), asks, new Dictionary<string, Expression>
         {
-            ["status"] = Expression.Value(status, fields, _status),
-            ["by"] = Expression.Value("currentUser()", fields, _by),
-        });
+            ["status"] = Expression.Value(status, names, _status),
+            ["by"] = Expression.Value("currentUser()", names, _by),
+        }, []);
     }
 
     private Task<RecordVersion> AddAsync(string code) => _records.CreateAsync(_all, "company", Companies.Record(("code", code)), Cancel);

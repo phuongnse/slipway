@@ -1,0 +1,7 @@
+{
+  "label": { "vi": "Trả lại", "en": "Send back" },
+  "record": "application",
+  "requires": "status == 'proposed' and assessedBy != currentUser()",
+  "asks": [{ "field": "returnReason", "required": true }],
+  "writes": { "status": "'submitted'", "assessment": "null", "assessedBy": "null" }
+}

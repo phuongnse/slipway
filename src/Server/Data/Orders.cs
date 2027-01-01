@@ -99,7 +99,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
 
     private Field FieldOf(string entity, string name) => application.Entities[entity].Fields.Single(field => field.Name == name);
 
-    /// <summary>Texts as the language has them, whole numbers and the numbers of records by size, and choices as the application lists them.</summary>
+    /// <summary>Texts as the language has them, whole numbers, dates and the numbers of records by size, and choices as the application lists them.</summary>
     /// <param name="table">What the query calls their table. An index needs no name for it.</param>
     private IEnumerable<string> KeysOf(IEnumerable<Field> fields, string? table = null) => fields.Select(field =>
     {
@@ -107,7 +107,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
         return field.Type switch
         {
             FieldType.Text => $"{column} COLLATE \"{language}\"",
-            FieldType.Integer => column,
+            FieldType.Integer or FieldType.Date => column,
             FieldType.Choice => $"array_position(ARRAY[{string.Join(", ", field.Choices.Select(choice => $"'{choice.Name}'"))}], {column})",
             FieldType.AutoNumber => $"{column} COLLATE {Counter.Order}",
             _ => throw new InvalidOperationException($"Nothing says the order of a field of type {field.Type}."),

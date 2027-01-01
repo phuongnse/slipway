@@ -10,6 +10,9 @@ namespace Slipway.Server.Data;
 /// </summary>
 internal static class Entry
 {
+    /// <summary>How a date is written wherever a program reads it.</summary>
+    public const string DateForm = "yyyy-MM-dd";
+
     /// <param name="fields">The fields that are to be written. One that nothing was entered for is empty.</param>
     /// <param name="entered">What was entered for each field, by its name.</param>
     /// <returns>What the database is to keep for each field, and everything that is wrong.</returns>
@@ -61,7 +64,7 @@ internal static class Entry
     }
 
     /// <summary>The same as <see cref="TextOf(object?)"/> for each field.</summary>
-    public static Dictionary<string, string?> TextsOf(Dictionary<string, object?> values) => values.ToDictionary(value => value.Key, value => TextOf(value.Value));
+    public static Dictionary<string, string?> TextsOf(IReadOnlyDictionary<string, object?> values) => values.ToDictionary(value => value.Key, value => TextOf(value.Value));
 
     /// <summary>What the database keeps, as the text that it is everywhere else. There is one for each value, so two can be compared.</summary>
     public static string? TextOf(object? value) => value switch
@@ -70,6 +73,7 @@ internal static class Entry
         string text => text,
         long number => number.ToString(CultureInfo.InvariantCulture),
         Guid id => id.ToString(),
+        DateOnly day => day.ToString(DateForm, CultureInfo.InvariantCulture),
         _ => throw new InvalidOperationException($"No field keeps a {value.GetType()}."),
     };
 
@@ -82,6 +86,7 @@ internal static class Entry
             "" => (null, field.Required ? FieldProblemCode.Missing : null),
             _ => field.Type switch
             {
+                FieldType.Text when !field.Multiline && text.Contains('\n', StringComparison.Ordinal) => (null, FieldProblemCode.TooManyLines),
                 FieldType.Text => text.EnumerateRunes().Count() > field.MaxLength ? (null, FieldProblemCode.TooLong) : (text, null),
                 FieldType.Integer => Whole(field, text),
                 FieldType.Choice => field.Choices.Any(choice => choice.Name == text) ? (text, null) : (null, FieldProblemCode.NotAChoice),

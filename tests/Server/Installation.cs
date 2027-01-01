@@ -114,7 +114,8 @@ internal sealed class Installation : IAsyncDisposable
     /// <summary>The small application of the tests, next to this file, so that it is read from the repository and not from the output.</summary>
     private static string PermitsFolder([CallerFilePath] string here = "") => Path.Combine(Path.GetDirectoryName(here)!, "permits");
 
-    private static string CopyWith((string File, string Content)[] changes)
+    /// <returns>A folder of its own with the small application of the tests, after these files were changed. Whoever asks for it deletes it.</returns>
+    public static string CopyWith((string File, string Content)[] changes)
     {
         var copy = Directory.CreateTempSubdirectory("slipway-").FullName;
         foreach (var file in Directory.EnumerateFiles(_permits, "*", SearchOption.AllDirectories))

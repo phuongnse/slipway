@@ -124,6 +124,7 @@ internal static class History
     {
         FieldType.Integer => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
         FieldType.Reference or FieldType.Person => Guid.TryParse(value, out _),
+        FieldType.Date => DateOnly.TryParseExact(value, Data.Entry.DateForm, CultureInfo.InvariantCulture, DateTimeStyles.None, out _),
         _ => true,
     };
 }

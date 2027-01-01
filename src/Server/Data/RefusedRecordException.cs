@@ -47,6 +47,9 @@ public enum FieldProblemCode
     /// <summary>It has characters that no text can hold.</summary>
     NotText,
 
+    /// <summary>It has more than one line, and the field has one.</summary>
+    TooManyLines,
+
     TooLong,
 
     /// <summary>It is no whole number, written in digits.</summary>

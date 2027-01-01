@@ -73,6 +73,7 @@ public sealed class RecordsTests : IAsyncLifetime
     [InlineData(" \t", FieldProblemCode.Missing)]
     [InlineData("a\0b", FieldProblemCode.NotText)]
     [InlineData("eleven char", FieldProblemCode.TooLong)]
+    [InlineData("a\r\nb", FieldProblemCode.TooManyLines)]
     public async Task A_wrong_value_is_refused_when_adding_and_when_changing(string? name, FieldProblemCode code)
     {
         var made = await CreateAsync("A1", "First");

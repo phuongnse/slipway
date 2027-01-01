@@ -6,7 +6,7 @@ export const shown = (field: FieldView, { values, references }: Pick<ShownRow, '
   shownValue(field, values[field.name], references[field.name])
 
 /**
- * What people see of a value, with a whole number as the language of the page writes it.
+ * What people see of a value, with whole numbers and dates as the language of the page writes them.
  * @param text What they see of the record that it refers to.
  */
 export function shownValue(field: FieldView, value?: string | null, text?: string | null) {
@@ -14,9 +14,16 @@ export function shownValue(field: FieldView, value?: string | null, text?: strin
     return null
   }
 
-  return field.type === 'integer'
-    ? new Intl.NumberFormat(document.documentElement.lang).format(BigInt(value))
-    : (text ?? labelOf(field, value))
+  const { lang } = document.documentElement
+  switch (field.type) {
+    case 'integer':
+      return new Intl.NumberFormat(lang).format(BigInt(value))
+    case 'date':
+      // A date alone is read as its beginning in UTC. Anywhere else it could be another day.
+      return new Intl.DateTimeFormat(lang, { dateStyle: 'medium', timeZone: 'UTC' }).format(new Date(value))
+    default:
+      return text ?? labelOf(field, value)
+  }
 }
 
 /** Digits of the same worth stand under each other. */

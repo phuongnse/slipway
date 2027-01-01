@@ -1,9 +1,10 @@
 {
   "records": [
     { "entity": "application", "may": ["read", "create", "update"] },
+    { "entity": "permit", "may": ["read"] },
     { "entity": "programme", "may": ["read"] },
     { "entity": "product", "may": ["read"] },
     { "entity": "company", "may": ["read"] }
   ],
-  "workflows": ["propose", "reject"]
+  "workflows": ["propose", "issue", "send-back", "reject"]
 }

@@ -31,6 +31,11 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
             yield return Check($"{field.Name} maxLength {length}", $"char_length({column}) <= {length}", $"longer than {length} characters");
         }
 
+        if (field is { Type: FieldType.Text, Multiline: false })
+        {
+            yield return Check($"{field.Name} one line", $"strpos({column}, chr(10)) = 0", "with more than one line");
+        }
+
         if (field.Min is { } min)
         {
             yield return Check($"{field.Name} min {min}", $"{column} >= {min}", $"less than {min}");

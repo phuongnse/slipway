@@ -1,85 +1,33 @@
 namespace Slipway.Model.Expressions;
 
-internal enum ValueKind
-{
-    YesOrNo,
-    Text,
-    Whole,
-    Choice,
-    Reference,
-    Person,
-}
-
-/// <param name="Field">The field whose value it is, or null when the expression itself says the value.</param>
-/// <param name="Literal">The text or the number that stands in the expression, or null when it is none.</param>
-internal sealed record ValueType(ValueKind Kind, Field? Field = null, object? Literal = null)
-{
-    public static ValueType Of(Field field) => new(
-        field.Type switch
-        {
-            FieldType.Text or FieldType.AutoNumber => ValueKind.Text,
-            FieldType.Integer => ValueKind.Whole,
-            FieldType.Choice => ValueKind.Choice,
-            FieldType.Reference => ValueKind.Reference,
-            FieldType.Person => ValueKind.Person,
-            _ => throw new InvalidOperationException($"No expression can name a field of type {field.Type}."),
-        },
-        field);
-
-    /// <summary>What people read it as in a message.</summary>
-    public string Said => Kind switch
-    {
-        ValueKind.YesOrNo => "a condition",
-        ValueKind.Text => "a text",
-        ValueKind.Whole => "a whole number",
-        ValueKind.Choice => $"one of {string.Join(", ", ChoicesOf(Field!))}",
-        ValueKind.Reference => $"a record of \"{Field!.To}\"",
-        ValueKind.Person => "a person",
-        _ => throw new InvalidOperationException($"Nothing says what {Kind} is."),
-    };
-
-    public static IEnumerable<string> ChoicesOf(Field field) => field.Choices.Select(choice => choice.Name);
-}
-
 /// <summary>Says what kind of value each part of an expression has, and refuses what cannot be right whatever the record holds.</summary>
-internal sealed class Checker(IReadOnlyList<Field> fields)
+/// <param name="names">What it can name when it gives a value that is written, or null when it is a condition.</param>
+internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null)
 {
     public const string CurrentUser = "currentUser";
+    public const string CurrentRecord = "currentRecord";
+    public const string Today = "today";
+    public const string AddDays = "addDays";
+
+    /// <summary>How many days can be added to a date at most, or taken from it. That is a hundred years.</summary>
+    public const int MostDays = 36_500;
 
     /// <exception cref="ExpressionException">Something in it cannot be right.</exception>
-    public ValueType TypeOf(Node node)
+    /// <exception cref="UnknownEntityException">It names a field of an entity of which nothing is known.</exception>
+    public ValueType TypeOf(Node node) => node switch
     {
-        switch (node)
-        {
-            case TextNode text:
-                return new ValueType(ValueKind.Text, Literal: text.Value);
-            case WholeNode whole:
-                return new ValueType(ValueKind.Whole, Literal: whole.Value);
-            case FieldNode name:
-                return ValueType.Of(fields.FirstOrDefault(field => field.Name == name.Name)
-                    ?? throw new ExpressionException(name.At, $"There is no field \"{name.Name}\". A text stands between two '.", ProblemCode.Unknown));
-            case CallNode call:
-                return call.Name == CurrentUser
-                    ? new ValueType(ValueKind.Person)
-                    : throw new ExpressionException(call.At, $"There is no function \"{call.Name}\". The one that there is is {CurrentUser}().", ProblemCode.Unknown);
-            case NotNode not:
-                MustBeCondition(not.Operand);
-                return new ValueType(ValueKind.YesOrNo);
-            case PairNode { Operator: Operator.And or Operator.Or } pair:
-                MustBeCondition(pair.Left);
-                MustBeCondition(pair.Right);
-                return new ValueType(ValueKind.YesOrNo);
-            case PairNode pair:
-                var (left, right) = (TypeOf(pair.Left), TypeOf(pair.Right));
-                MustBeChoice(left, right, pair.Right);
-                MustBeChoice(right, left, pair.Left);
-                return CanBeSame(left, right)
-                    ? new ValueType(ValueKind.YesOrNo)
-                    : throw new ExpressionException(pair.At, $"This compares {left.Said} with {right.Said}, which are never the same.");
-            default:
-                throw new InvalidOperationException($"Nothing says what {node} is.");
-        }
-    }
+        TextNode text => new ValueType(ValueKind.Text) { Literal = text.Value, MaxLength = text.Value.EnumerateRunes().Count() },
+        WholeNode whole => new ValueType(ValueKind.Whole) { Least = whole.Value, Largest = whole.Value },
+        NothingNode => new ValueType(ValueKind.Nothing) { CanBeEmpty = true },
+        FieldNode name => ValueType.Of(FieldOf(fields, name.Name, name.At)),
+        ThroughNode through => TypeOf(through),
+        CallNode call => TypeOf(call),
+        NotNode not => Condition(not.Operand),
+        PairNode { Operator: Operator.And or Operator.Or } pair => Condition(pair.Left, pair.Right),
+        PairNode { Operator: Operator.Plus or Operator.Minus } sum => TypeOfSum(sum),
+        PairNode pair => TypeOfComparison(pair),
+        _ => throw new InvalidOperationException($"Nothing says what {node} is."),
+    };
 
     public void MustBeCondition(Node node)
     {
@@ -98,41 +46,37 @@ internal sealed class Checker(IReadOnlyList<Field> fields)
     {
         var (type, wanted) = (TypeOf(node), ValueType.Of(field));
         MustBeChoice(wanted, type, node);
-        if (type.Kind != wanted.Kind && !(wanted.Kind == ValueKind.Choice && type.Literal is string) || type.Field?.To != field.To)
+        if (type.Kind != ValueKind.Nothing && (type.Kind != wanted.Kind && !(wanted.Kind == ValueKind.Choice && type.Literal is not null) || type.To != wanted.To))
         {
             throw Refused($"\"{field.Name}\" is {wanted.Said}, and this is {type.Said}.");
         }
 
-        if (field.Required && type.Field is { Required: false })
+        if (field.Required && type.CanBeEmpty)
         {
-            throw Refused($"\"{field.Name}\" has to have a value, and \"{type.Field.Name}\" can be empty.");
+            throw Refused($"\"{field.Name}\" has to have a value, and {(type.Field is { } from ? $"\"{from}\" can be empty" : "this is nothing")}.");
         }
 
-        if (type.Literal is string text && text.Trim() is var trimmed && (trimmed.Length == 0 || trimmed != text))
+        if (type.Literal is { } text && text.Trim() is var trimmed && (trimmed.Length == 0 || trimmed != text))
         {
             throw Refused("A text that is kept is not empty and has no space at its ends.");
         }
 
-        if (type.Kind == ValueKind.Text && field.MaxLength is { } most && (type.Literal is string literal ? literal.EnumerateRunes().Count() : type.Field?.MaxLength ?? int.MaxValue) > most)
+        if (wanted.Kind == ValueKind.Text && type.Kind == ValueKind.Text && wanted.MaxLength is { } most && !(type.MaxLength <= most))
         {
             throw Refused($"\"{field.Name}\" has at most {most} characters, and this can be longer.");
         }
 
-        if (type.Field is { Multiline: true } && !field.Multiline)
+        if (type.Multiline && !wanted.Multiline)
         {
-            throw Refused($"\"{field.Name}\" has one line, and \"{type.Field.Name}\" can have more.");
+            throw Refused($"\"{field.Name}\" has one line, and \"{type.Field}\" can have more.");
         }
 
-        if (type.Kind == ValueKind.Whole)
+        if (type.Kind == ValueKind.Whole && (type.Least < wanted.Least || type.Largest > wanted.Largest))
         {
-            var (least, largest) = type.Literal is long whole ? (whole, whole) : (type.Field!.Min, type.Field.Max);
-            if (least < field.Min || largest > field.Max)
-            {
-                throw Refused($"\"{field.Name}\" is a number from {field.Min} to {field.Max}, and this can be another one.");
-            }
+            throw Refused($"\"{field.Name}\" is a number from {wanted.Least} to {wanted.Largest}, and this can be another one.");
         }
 
-        if (type.Kind == ValueKind.Choice && ValueType.ChoicesOf(type.Field!).Except(ValueType.ChoicesOf(field)).Any())
+        if (type.Choices.Except(wanted.Choices).Any())
         {
             throw Refused($"\"{field.Name}\" is {wanted.Said}, and this can be {type.Said}.");
         }
@@ -140,21 +84,116 @@ internal sealed class Checker(IReadOnlyList<Field> fields)
         ExpressionException Refused(string message) => new(node.At, message);
     }
 
-    /// <summary>A misspelt choice would only ever be another one.</summary>
-    private static void MustBeChoice(ValueType choice, ValueType text, Node where)
+    private ValueType TypeOf(ThroughNode node)
     {
-        if (choice.Kind == ValueKind.Choice && text.Literal is string name && !ValueType.ChoicesOf(choice.Field!).Contains(name))
+        var known = ForValues(node.At, "what another record has");
+        var (reference, name) = node.Through;
+        var from = ValueType.Of(FieldOf(fields, reference, node.At));
+        if (from.To is null)
         {
-            throw new ExpressionException(where.At, $"\"{choice.Field!.Name}\" is never '{name}'. It is {choice.Said}.", ProblemCode.Unknown);
+            throw new ExpressionException(node.At, $"\"{reference}\" is {from.Said}, and only what refers to another record has fields of its own.");
+        }
+
+        var there = known.FieldsOf(from.To) ?? throw new UnknownEntityException();
+        var type = ValueType.Of(FieldOf(there, name, node.NameAt));
+        return type with { Field = $"{reference}.{name}", CanBeEmpty = from.CanBeEmpty || type.CanBeEmpty };
+    }
+
+    private ValueType TypeOf(CallNode call)
+    {
+        switch (call.Name)
+        {
+            case CurrentUser:
+                MustBeGiven(0);
+                return new ValueType(ValueKind.Person);
+            case CurrentRecord:
+                var record = ForValues(call.At, $"{CurrentRecord}()").Record;
+                MustBeGiven(0);
+                return new ValueType(ValueKind.Reference) { To = record };
+            case Today:
+                ForValues(call.At, $"{Today}()");
+                MustBeGiven(0);
+                return new ValueType(ValueKind.Date);
+            case AddDays:
+                ForValues(call.At, $"{AddDays}()");
+                MustBeGiven(2);
+                MustBe(ValueKind.Date, call.Given[0]);
+                var days = MustBe(ValueKind.Whole, call.Given[1]);
+                return days.Least >= -MostDays && days.Largest <= MostDays
+                    ? new ValueType(ValueKind.Date)
+                    : throw new ExpressionException(call.Given[1].At, $"At most {MostDays} days can be added to a date, and this can be more.");
+            default:
+                throw new ExpressionException(call.At, $"There is no function \"{call.Name}\". Those that there are: {CurrentUser}(), {CurrentRecord}(), {Today}() and {AddDays}(date, days).", ProblemCode.Unknown);
+        }
+
+        void MustBeGiven(int count)
+        {
+            if (call.Given.Count != count)
+            {
+                throw new ExpressionException(call.At, count == 0 ? $"Nothing stands between the ( ) of {call.Name}." : $"{call.Name} takes a date and how many days to add to it, such as {AddDays}({Today}(), 30).");
+            }
         }
     }
 
-    private static bool CanBeSame(ValueType left, ValueType right) => (left.Kind, right.Kind) switch
+    private ValueType TypeOfSum(PairNode sum)
     {
-        (ValueKind.Choice, ValueKind.Text) => right.Literal is not null,
-        (ValueKind.Text, ValueKind.Choice) => left.Literal is not null,
-        (ValueKind.Choice, ValueKind.Choice) => ValueType.ChoicesOf(left.Field!).Intersect(ValueType.ChoicesOf(right.Field!)).Any(),
-        (ValueKind.Reference, ValueKind.Reference) => left.Field!.To == right.Field!.To,
-        _ => left.Kind == right.Kind,
-    };
+        var (left, right) = (MustBe(ValueKind.Whole, sum.Left), MustBe(ValueKind.Whole, sum.Right));
+        var (least, largest) = sum.Operator == Operator.Plus
+            ? ((Int128)left.Least + right.Least, (Int128)left.Largest + right.Largest)
+            : ((Int128)left.Least - right.Largest, (Int128)left.Largest - right.Least);
+        return least >= -ValueType.Most && largest <= ValueType.Most
+            ? new ValueType(ValueKind.Whole) { Least = (long)least, Largest = (long)largest }
+            : throw new ExpressionException(sum.At, $"This can be a larger number than Slipway keeps, which is {ValueType.Most}.");
+    }
+
+    private ValueType TypeOfComparison(PairNode pair)
+    {
+        var (left, right) = (TypeOf(pair.Left), TypeOf(pair.Right));
+        MustBeChoice(left, right, pair.Right);
+        MustBeChoice(right, left, pair.Left);
+        return ValueType.CanBeSame(left, right)
+            ? new ValueType(ValueKind.YesOrNo)
+            : throw new ExpressionException(pair.At, $"This compares {left.Said} with {right.Said}, which are never the same.");
+    }
+
+    private ValueType Condition(params ReadOnlySpan<Node> parts)
+    {
+        foreach (var part in parts)
+        {
+            MustBeCondition(part);
+        }
+
+        return new ValueType(ValueKind.YesOrNo);
+    }
+
+    /// <summary>Something is to be counted with a value, which nothing can be.</summary>
+    private ValueType MustBe(ValueKind kind, Node node)
+    {
+        var type = TypeOf(node);
+        if (type.Kind != kind)
+        {
+            throw new ExpressionException(node.At, $"{(kind == ValueKind.Date ? "A date" : "A whole number")} belongs here, and this is {type.Said}.");
+        }
+
+        return !type.CanBeEmpty ? type : throw new ExpressionException(node.At, $"\"{type.Field}\" can be empty, and nobody can count with nothing.");
+    }
+
+    /// <summary>A condition is also asked for every line of a list, and none has needed more than the record itself yet.</summary>
+    private Names ForValues(int at, string what) =>
+        names ?? throw new ExpressionException(at, $"Only a value that a workflow writes can name {what}. A condition names fields of the record and {CurrentUser}().");
+
+    private static Field FieldOf(IReadOnlyList<Field> fields, string name, int at) => fields.FirstOrDefault(field => field.Name == name)
+        ?? throw new ExpressionException(at, $"There is no field \"{name}\". A text stands between two '.", ProblemCode.Unknown);
+
+    /// <summary>A misspelt choice would only ever be another one.</summary>
+    private static void MustBeChoice(ValueType choice, ValueType text, Node where)
+    {
+        if (choice.Kind == ValueKind.Choice && text.Literal is { } name && !choice.Choices.Contains(name))
+        {
+            throw new ExpressionException(where.At, $"\"{choice.Field}\" is never '{name}'. It is {choice.Said}.", ProblemCode.Unknown);
+        }
+    }
 }
+
+/// <summary>Nothing can be said about an expression, since the file of an entity that it names is missing or wrong, which is told there.</summary>
+internal sealed class UnknownEntityException : Exception;

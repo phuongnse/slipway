@@ -3,5 +3,5 @@
   "record": "application",
   "requires": "status == 'submitted'",
   "asks": [{ "field": "assessment", "required": true }],
-  "writes": { "status": "'proposed'", "assessedBy": "currentUser()" }
+  "writes": { "status": "'proposed'", "assessedBy": "currentUser()", "returnReason": "null" }
 }

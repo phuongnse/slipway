@@ -114,6 +114,18 @@ public sealed class TablesTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task A_text_with_several_lines_stands_in_the_way_of_having_one()
+    {
+        var database = await Postgres.NewDatabaseAsync();
+        var story = Companies.Name with { Multiline = true };
+        await AddCompanyAsync(database, Companies.With(story), ("name", "a\nb"));
+
+        Assert.Equal([("entities/company.json", "/fields/0")], await ProblemsAsync(database, Companies.With(Companies.Name)));
+
+        await AddCompanyAsync(database, Companies.With(story), ("name", "c\nd"));
+    }
+
+    [Fact]
     public async Task A_field_that_is_no_longer_unique_may_repeat()
     {
         var database = await Postgres.NewDatabaseAsync();

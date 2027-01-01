@@ -36,6 +36,7 @@ export const vi: Words = {
     unknown: () => 'Mục này không còn nữa. Hãy tải lại trang.',
     missing: ({ type }) => (type === 'choice' || type === 'reference' ? 'Chưa chọn.' : 'Chưa nhập.'),
     notText: () => 'Có ký tự không lưu được.',
+    tooManyLines: () => 'Viết trên một dòng thôi.',
     tooLong: ({ maxLength }) => `Nhập tối đa ${maxLength} ký tự.`,
     notInteger: () => 'Nhập một số nguyên, chẳng hạn 90.',
     outOfRange: ({ min, max }) => `Nhập số từ ${min} đến ${max}.`,

@@ -8,6 +8,9 @@ namespace Slipway.Model;
 /// </summary>
 internal sealed class JsonPlace(JsonElement value, string file, string place, List<Problem> problems)
 {
+    /// <summary>Beyond this, JavaScript no longer holds every whole number, and a browser would show another one.</summary>
+    public const long MostWhole = 9007199254740991;
+
     public void Say(ProblemCode code, string message) => problems.Add(new Problem(code, file, place, message));
 
     /// <summary>Reads an object by asking for its properties. Those that nobody asked for are unknown.</summary>
@@ -110,14 +113,12 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
     /// <returns>A whole number, or null when it is none.</returns>
     public long? Whole()
     {
-        // Beyond this, JavaScript no longer holds every whole number, and a browser would show another one.
-        const long Most = 9007199254740991;
-        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number is >= -Most and <= Most)
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt64(out var number) && number is >= -MostWhole and <= MostWhole)
         {
             return number;
         }
 
-        Say(ProblemCode.Value, $"A whole number from {-Most} to {Most} belongs here.");
+        Say(ProblemCode.Value, $"A whole number from {-MostWhole} to {MostWhole} belongs here.");
         return null;
     }
 

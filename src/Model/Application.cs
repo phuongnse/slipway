@@ -6,7 +6,7 @@ namespace Slipway.Model;
 /// <summary>What the files of an application say. Each file is found under its name.</summary>
 /// <param name="Name">What tells it from other applications, for good: its records are kept under this name.</param>
 /// <param name="Languages">The languages of its labels. Lists are in the order of the first.</param>
-/// <param name="TimeZone">Where it is used. It decides which year a moment belongs to.</param>
+/// <param name="TimeZone">Where it is used. It decides which day a moment belongs to.</param>
 public sealed record Application(
     string Name,
     IReadOnlyList<string> Languages,
@@ -24,6 +24,9 @@ public sealed record Application(
     /// <summary>Whether one of the roles lets somebody run a workflow. Whether a record is ready for it, its condition says.</summary>
     public bool MayRun(IEnumerable<string> roles, string workflow) =>
         roles.Any(name => Roles.TryGetValue(name, out var role) && role.Workflows.Contains(workflow));
+
+    /// <summary>The day that it is at a moment where the application is used.</summary>
+    public DateOnly DayOf(DateTimeOffset at) => DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(at, TimeZone).DateTime);
 
     /// <summary>What can be done with the records of a table: there, or on the page that it opens.</summary>
     public IReadOnlyList<RecordAction> ActionsOf(Table table) => table.Opens is { } page ? Pages[page].Content[0].Actions : table.Actions;
@@ -116,22 +119,35 @@ public enum FieldType
 
     /// <summary>Somebody who has signed in, whatever they are called. Only a workflow writes one.</summary>
     Person,
+
+    /// <summary>A day, without a time. Only a workflow writes one.</summary>
+    Date,
 }
 
 /// <summary>
-/// A step that a record takes, such as being refused. It asks for some fields, writes others by itself, and is done as a
-/// whole or not at all. Where a record stands its fields say, so nothing waits between two steps.
+/// A step that a record takes, such as being refused. It asks for some fields, writes others by itself, can create other
+/// records, and is done as a whole or not at all. Where a record stands its fields say, so nothing waits between two steps.
 /// </summary>
 /// <param name="Label">What people do with it, as it stands on a button.</param>
 /// <param name="Record">The entity whose records take it.</param>
 /// <param name="Requires">The condition under which a record can take it.</param>
 /// <param name="Asks">What somebody enters for it.</param>
-/// <param name="Writes">What it writes in each field. All of it is worked out from the record as it was before.</param>
+/// <param name="Writes">What it writes in each field. All of it, and of what it creates, is worked out from the record as it was before.</param>
 public sealed record Workflow(
-    IReadOnlyDictionary<string, string> Label, string Record, Expression Requires, IReadOnlyList<Ask> Asks, IReadOnlyDictionary<string, Expression> Writes);
+    IReadOnlyDictionary<string, string> Label, string Record, Expression Requires, IReadOnlyList<Ask> Asks, IReadOnlyDictionary<string, Expression> Writes, IReadOnlyList<Creation> Creates);
 
 /// <param name="Required">Whether it has to be entered here, also where a record can do without.</param>
 public sealed record Ask(string Field, bool Required);
+
+/// <summary>A record that a workflow creates, whether or not somebody could add one by hand.</summary>
+/// <param name="Values">What it has in each field. One that is not in it is empty, or as a new record begins.</param>
+/// <param name="Rows">What it has of each kind of rows. It has none of a kind that is not in it.</param>
+public sealed record Creation(string Entity, IReadOnlyDictionary<string, Expression> Values, IReadOnlyDictionary<string, RowsFrom> Rows);
+
+/// <summary>Rows that are made from those of the record that the workflow runs on, one from each and in their order.</summary>
+/// <param name="Each">The kind of rows that they are made from.</param>
+/// <param name="Values">What one has in each field. The fields that these name are those of the row that it is made from.</param>
+public sealed record RowsFrom(string Each, IReadOnlyDictionary<string, Expression> Values);
 
 /// <summary>What is on a page, the most important first. It never says where something stands.</summary>
 public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Part> Content);
