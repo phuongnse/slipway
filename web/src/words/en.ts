@@ -9,6 +9,8 @@ export interface Words {
   signOut: string
   menu: string
   nothingForYou: string
+  notThereYet: (what: string, code: string) => string
+  askToAdd: string
   noPage: string
   toFirstPage: string
   again: string
@@ -53,6 +55,8 @@ export const en: Words = {
   signOut: 'Sign out',
   menu: 'Menu',
   nothingForYou: 'There is nothing for you here yet. Ask whoever looks after Slipway to give you a role.',
+  notThereYet: (what, code) => `“${what}” ${code} is not here yet.`,
+  askToAdd: 'Ask whoever looks after this application to add it, and load the page again.',
   noPage: 'There is no such page, or it is not for you.',
   toFirstPage: 'Go to the first page',
   again: 'Try again',

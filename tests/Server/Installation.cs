@@ -13,6 +13,7 @@ namespace Slipway.Tests.Server;
 internal sealed class Installation : IAsyncDisposable
 {
     private static readonly string _permits = PermitsFolder();
+    private static readonly string _sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
 
     private readonly string[] _args;
     private readonly string _database;
@@ -40,9 +41,18 @@ internal sealed class Installation : IAsyncDisposable
     public static Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes) => StartAsync(signIn, [], changes);
 
     /// <param name="settings">Those that it has beside the usual ones.</param>
-    public static async Task<Installation> StartAsync(string? signIn, string[] settings, params (string File, string Content)[] changes)
+    public static Task<Installation> StartAsync(string? signIn, string[] settings, params (string File, string Content)[] changes) =>
+        StartAsync(changes.Length == 0 ? _permits : CopyWith(changes), signIn, settings);
+
+    /// <summary>Starts the application that proves the platform, with both of its sign-ins.</summary>
+    public static async Task<Installation> StartSampleAsync() =>
+        await StartAsync(_sample, null, OfCompanies(await Keycloak.CompaniesAsync()));
+
+    /// <returns>The settings of the sign-in that the sample has for companies.</returns>
+    public static string[] OfCompanies(string address) => [.. SignIn("companies", address), "--signIns:companies:claims:company", "company_code"];
+
+    private static async Task<Installation> StartAsync(string application, string? signIn, string[] settings)
     {
-        var application = changes.Length == 0 ? _permits : CopyWith(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
         string[] args = [.. Settings(database, keycloak, application), .. settings];
@@ -68,7 +78,7 @@ internal sealed class Installation : IAsyncDisposable
     public async Task<Browser> SignedInAsync(string account, params string[] roles)
     {
         var browser = new Browser(Address);
-        using var page = await browser.SignInAsync(account);
+        using var page = await browser.SignInAsync(account, _args.Contains("--signIns:guests:address") ? "/permits/office" : _application == _sample ? "/trade-permits/office" : "/");
         Assert.Equal(Address.Authority, page.RequestMessage!.RequestUri!.Authority);
         foreach (var role in roles)
         {
@@ -139,7 +149,7 @@ internal sealed class Installation : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
-        if (_application != _permits)
+        if (_application != _permits && _application != _sample)
         {
             Directory.Delete(_application, recursive: true);
         }

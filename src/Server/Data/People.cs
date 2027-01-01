@@ -27,14 +27,16 @@ public sealed class People
         """,
         "CREATE TABLE IF NOT EXISTS slipway.session (id uuid PRIMARY KEY, person uuid NOT NULL REFERENCES slipway.person, until timestamptz NOT NULL)",
         // A session that is older has neither, so it is nobody's any more, and goes when its time is over.
-        "ALTER TABLE slipway.session ADD COLUMN IF NOT EXISTS application text, ADD COLUMN IF NOT EXISTS sign_in text",
+        "ALTER TABLE slipway.session ADD COLUMN IF NOT EXISTS application text, ADD COLUMN IF NOT EXISTS sign_in text, ADD COLUMN IF NOT EXISTS code text",
     ];
 
     private readonly Application _application;
     private readonly NpgsqlDataSource _source;
+    private readonly Sql _sql;
 
-    internal People(Application application, NpgsqlDataSource source)
+    internal People(Application application, NpgsqlDataSource source, Sql sql)
     {
+        _sql = sql;
         _application = application;
         _source = source;
     }
@@ -57,14 +59,15 @@ public sealed class People
 
     /// <summary>Begins a session, and forgets all whose time is over.</summary>
     /// <param name="signIn">The sign-in through which they have come. The session is worth something only there.</param>
+    /// <param name="code">What the sign-in says of the record to which they belong, or null when it says nothing of that.</param>
     /// <returns>Its id, which only the browser of the person may learn.</returns>
-    public async Task<Guid> StartSessionAsync(Guid person, string signIn, TimeSpan length, CancellationToken cancel = default)
+    public async Task<Guid> StartSessionAsync(Guid person, string signIn, string? code, TimeSpan length, CancellationToken cancel = default)
     {
         var id = Guid.NewGuid();
         await using var forget = _source.CreateCommand("DELETE FROM slipway.session WHERE until < now()");
         await forget.ExecuteNonQueryAsync(cancel);
-        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until, application, sign_in) VALUES ($1, $2, now() + $3, $4, $5)");
-        Add(command, id, person, length, _application.Name, signIn);
+        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until, application, sign_in, code) VALUES ($1, $2, now() + $3, $4, $5, $6)");
+        Add(command, id, person, length, _application.Name, signIn, (object?)code ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancel);
         return id;
     }
@@ -82,8 +85,31 @@ public sealed class People
     /// whoever signs out and closes the browser at once would stay signed in.
     /// </summary>
     /// <returns>The person with the roles that they have now, or null when there is no such session for this sign-in.</returns>
-    public async Task<Person?> FindAsync(Guid session, string signIn) =>
-        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], CancellationToken.None)).SingleOrDefault();
+    public async Task<Person?> FindAsync(Guid session, string signIn)
+    {
+        Person? person = (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], CancellationToken.None)).SingleOrDefault();
+        if (person is null || _application.SignIns.GetValueOrDefault(signIn) is not { BelongsTo: { } to } through)
+        {
+            return person;
+        }
+
+        // Each time anew, so that a record that is added, or gets another code, counts from the next request on.
+        await using var command = _source.CreateCommand(
+            $"""
+            SELECT session.code, belongs.{Sql.Id} FROM slipway.session LEFT JOIN {_sql.Table(to.Entity)} belongs ON belongs.{Sql.Column(to.Field)} = session.code
+            WHERE session.id = $1 AND session.code IS NOT NULL
+            """);
+        Add(command, session);
+        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
+        if (!await reader.ReadAsync(CancellationToken.None))
+        {
+            // It has ended just now, or is from before the sign-in said that.
+            return null;
+        }
+
+        var belongs = new Belonging(to.Entity, reader.GetString(0), await reader.IsDBNullAsync(1, CancellationToken.None) ? null : reader.GetGuid(1));
+        return person with { Belongs = belongs, Roles = belongs.Record is null || through.Role is null ? person.Roles : [.. person.Roles.Append(through.Role).Distinct()] };
+    }
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
     public Task<IReadOnlyList<KnownPerson>> FindAsync(string name, CancellationToken cancel = default) =>
@@ -135,8 +161,16 @@ public sealed class People
 }
 
 /// <param name="Id">What Slipway calls them, for good.</param>
-/// <param name="Roles">Their roles in the application, as they were when this was read.</param>
-public record Person(Guid Id, string Name, IReadOnlyList<string> Roles);
+/// <param name="Roles">Their roles in the application, as they were when this was read: those that were given to them, and that of the sign-in through which they have come.</param>
+public record Person(Guid Id, string Name, IReadOnlyList<string> Roles)
+{
+    /// <summary>To what they belong by the sign-in through which they have come, or null when that says nothing of it.</summary>
+    public Belonging? Belongs { get; init; }
+}
+
+/// <param name="Code">What the sign-in says.</param>
+/// <param name="Record">The one that has this code, or null when none has it now.</param>
+public sealed record Belonging(string Entity, string Code, Guid? Record);
 
 /// <param name="Issuer">Who vouches for them. Two people from different places can have the same name.</param>
 public sealed record KnownPerson(Guid Id, string Name, IReadOnlyList<string> Roles, string Issuer) : Person(Id, Name, Roles);

@@ -201,7 +201,13 @@ public sealed record Site(IReadOnlyDictionary<string, string> Label, string Sign
 /// A way for people to sign in, such as with the accounts of a company. Where that is differs from one installation to
 /// the next, so the settings of the server say it under the same name, and no file of an application has a secret.
 /// </summary>
-public sealed record SignIn(IReadOnlyDictionary<string, string> Label);
+/// <param name="BelongsTo">To which record whoever comes through it belongs, or null when it says nothing of that.</param>
+/// <param name="Role">The role that whoever comes through it has as long as that record is there, or null when it gives none.</param>
+public sealed record SignIn(IReadOnlyDictionary<string, string> Label, BelongsTo? BelongsTo = null, string? Role = null);
+
+/// <summary>Says to which record somebody belongs, such as to a company whose code the sign-in knows.</summary>
+/// <param name="Field">The field that has the code. No two records have the same.</param>
+public sealed record BelongsTo(string Entity, string Field);
 
 /// <summary>How a site looks, in words that hold whatever it is drawn with.</summary>
 /// <param name="Color">The main colour, such as #453b8f. White and it can be read on each other.</param>

@@ -1,0 +1,89 @@
+{
+  "realm": "companies",
+  "enabled": true,
+  "sslRequired": "none",
+  "components": {
+    "org.keycloak.userprofile.UserProfileProvider": [
+      {
+        "providerId": "declarative-user-profile",
+        "config": {
+          "kc.user.profile.config": [
+            "{\"attributes\": [{\"name\": \"username\", \"displayName\": \"${username}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"validations\": {\"length\": {\"min\": 3, \"max\": 255}}}, {\"name\": \"email\", \"displayName\": \"${email}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}, \"validations\": {\"email\": {}}}, {\"name\": \"firstName\", \"displayName\": \"${firstName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"lastName\", \"displayName\": \"${lastName}\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\", \"user\"]}}, {\"name\": \"companyCode\", \"displayName\": \"Code of the company\", \"permissions\": {\"view\": [\"admin\", \"user\"], \"edit\": [\"admin\"]}}]}"
+          ]
+        }
+      }
+    ]
+  },
+  "clients": [
+    {
+      "clientId": "slipway",
+      "secret": "only-for-trying",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "attributes": {
+        "pkce.code.challenge.method": "S256",
+        "post.logout.redirect.uris": "+"
+      },
+      "redirectUris": [
+        "http://localhost:*",
+        "http://127.0.0.1:*"
+      ],
+      "protocolMappers": [
+        {
+          "name": "company code",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-attribute-mapper",
+          "config": {
+            "user.attribute": "companyCode",
+            "claim.name": "company_code",
+            "jsonType.label": "String",
+            "multivalued": "true",
+            "id.token.claim": "true",
+            "access.token.claim": "false",
+            "userinfo.token.claim": "false"
+          }
+        }
+      ]
+    }
+  ],
+  "users": [
+    {
+      "username": "first-company",
+      "enabled": true,
+      "email": "first-company@example.com",
+      "emailVerified": true,
+      "firstName": "First company",
+      "lastName": "Example",
+      "attributes": {
+        "companyCode": [
+          "DN-0001"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "first-company"
+        }
+      ]
+    },
+    {
+      "username": "second-company",
+      "enabled": true,
+      "email": "second-company@example.com",
+      "emailVerified": true,
+      "firstName": "Second company",
+      "lastName": "Example",
+      "attributes": {
+        "companyCode": [
+          "DN-0002"
+        ]
+      },
+      "credentials": [
+        {
+          "type": "password",
+          "value": "second-company"
+        }
+      ]
+    }
+  ]
+}

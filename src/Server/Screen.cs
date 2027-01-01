@@ -96,7 +96,7 @@ internal static class Screen
         return WhenSignedInAsync(context, sites[0].Value.SignIn, person =>
         {
             // The page of a site says so to somebody who has no use of it yet.
-            var first = sites.Select(site => SiteView.Of(application, site.Value, person.Roles, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
+            var first = sites.Select(site => SiteView.Of(application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
                 .FirstOrDefault(address => address is not null);
             context.Response.Redirect($"/{application.Name}/{first ?? sites[0].Key}");
             return Task.CompletedTask;

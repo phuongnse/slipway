@@ -11,7 +11,7 @@ internal static class Commands
 {
     private const string Usage = """
         Slipway knows these commands, and serves the application without any:
-          people                   lists everybody who has signed in, with their roles and where they sign in
+          people                   lists everybody who has signed in, with the roles given to them and where they sign in
           give <role> <person>     gives somebody a role
           take <role> <person>     takes a role away
           describe                 writes what the browser can ask for, in OpenAPI
@@ -87,7 +87,7 @@ internal static class Commands
     }
 
     private static string Describe(KnownPerson person) =>
-        $"{person.Id}  {person.Name}: {(person.Roles.Count == 0 ? "no role" : string.Join(", ", person.Roles))}  ({person.Issuer})";
+        $"{person.Id}  {person.Name}: {(person.Roles.Count == 0 ? "no role given" : string.Join(", ", person.Roles))}  ({person.Issuer})";
 
     private static async Task<int> RefuseAsync(string why)
     {

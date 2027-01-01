@@ -44,7 +44,7 @@ public sealed class Database : IAsyncDisposable
         }
     }
 
-    public People PeopleOf(Application application) => new(application, _source);
+    public People PeopleOf(Application application) => new(application, _source, new Sql(application.Name));
 
     /// <summary>Makes the tables of an application fit it.</summary>
     /// <exception cref="RefusedApplicationException">Something stands in the way. Nothing was changed.</exception>

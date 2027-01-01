@@ -16,6 +16,7 @@ internal sealed record Words
         WhereTo = "Where do you want to go?",
         SignInFailed = signIn => $"Signing in with “{signIn}” did not work.",
         SignInUnreachable = signIn => $"The sign-in “{signIn}” cannot be reached.",
+        BelongsToNone = what => $"This account does not say from which “{what}” it is.",
         NotThisAccount = signIn => $"This account cannot be used for “{signIn}”.",
         SignedOutHere = signIn => $"You have signed out of Slipway. In this browser you can still be signed in to your account for “{signIn}”.",
         AnotherAccount = "Use another account",
@@ -30,6 +31,7 @@ internal sealed record Words
         WhereTo = "Bạn muốn vào đâu?",
         SignInFailed = signIn => $"Đăng nhập bằng “{signIn}” không thành công.",
         SignInUnreachable = signIn => $"Không kết nối được với hệ thống đăng nhập “{signIn}”.",
+        BelongsToNone = what => $"Tài khoản này không cho biết thuộc “{what}” nào.",
         NotThisAccount = signIn => $"Không dùng được tài khoản này cho “{signIn}”.",
         SignedOutHere = signIn => $"Bạn đã đăng xuất khỏi Slipway. Trên trình duyệt này, tài khoản của bạn ở “{signIn}” có thể vẫn đang đăng nhập.",
         AnotherAccount = "Dùng tài khoản khác",
@@ -47,6 +49,8 @@ internal sealed record Words
     public required Func<string, string> SignInFailed { get; init; }
 
     public required Func<string, string> SignInUnreachable { get; init; }
+
+    public required Func<string, string> BelongsToNone { get; init; }
 
     public required Func<string, string> NotThisAccount { get; init; }
 

@@ -1,0 +1,13 @@
+{
+  "records": [
+    {
+      "entity": "application",
+      "may": ["read"],
+      "only": "belongsTo(company)",
+      "fields": ["number", "company", "programme", "status", "reason", "lines"]
+    },
+    { "entity": "company", "may": ["read"], "only": "belongsTo(currentRecord())" },
+    { "entity": "programme", "may": ["read"] },
+    { "entity": "product", "may": ["read"] }
+  ]
+}

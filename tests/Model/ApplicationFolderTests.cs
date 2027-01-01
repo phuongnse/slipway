@@ -139,6 +139,12 @@ public sealed class ApplicationFolderTests : IDisposable
         // No site uses it.
         { "sign-ins/guests.json", $$"""{ {{Label}} }""", ProblemCode.Value, "" },
         { Staff, "{ }", ProblemCode.Missing, "" },
+        { Staff, $$"""{ {{Label}}, "role": "officer" }""", ProblemCode.Value, "/role" },
+        { Staff, $$"""{ {{Label}}, "role": "nobody" }""", ProblemCode.Unknown, "/role" },
+        { Staff, $$"""{ {{Label}}, "belongsTo": { "nothing": "code" } }""", ProblemCode.Unknown, "/belongsTo/nothing" },
+        { Staff, $$"""{ {{Label}}, "belongsTo": { "company": "nothing" } }""", ProblemCode.Value, "/belongsTo/company" },
+        { Staff, $$"""{ {{Label}}, "belongsTo": { } }""", ProblemCode.Value, "/belongsTo" },
+        { Staff, $$"""{ {{Label}}, "belongsTo": "company" }""", ProblemCode.Value, "/belongsTo" },
         { Staff, $$"""{ {{Label}}, "secret": "secret" }""", ProblemCode.Unknown, "/secret" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },

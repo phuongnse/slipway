@@ -46,8 +46,16 @@ public sealed class ReferencesTests : IAsyncLifetime
         await officer.Button("Add").ClickAsync();
         await Expect(officer.Dialog.GetByText("Number")).ToHaveCountAsync(0);
 
+        // At every moment, since the name comes from elsewhere while the list is open than after that.
+        await officer.Page.EvaluateAsync(
+            """
+            window.most = 0
+            const count = () => { window.most = Math.max(window.most, document.querySelectorAll('[role=dialog] [title="Z99 · Last Ltd"]').length) }
+            new MutationObserver(count).observe(document.body, { subtree: true, childList: true, attributes: true })
+            """);
         await ChooseAsync(officer, "Holder", "last z9", "Z99 · Last Ltd");
         await Expect(officer.Dialog.GetByTitle("Z99 · Last Ltd")).ToBeVisibleAsync();
+        Assert.Equal(1, await officer.Page.EvaluateAsync<int>("window.most"));
         await officer.SaveAsync();
 
         await Expect(officer.Dialog).ToBeHiddenAsync();

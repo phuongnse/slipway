@@ -110,7 +110,7 @@ public sealed class RowsTests : IAsyncLifetime
         await Expect(officer.Page.GetByLabel("Days, row 3")).ToHaveValueAsync("30");
         await Expect(officer.Page.GetByLabel("Days, row 4")).ToHaveValueAsync("50");
         await Expect(officer.Page.GetByLabel("Days, row 5")).ToHaveCountAsync(0);
-        await Expect(Cells(officer).Locator("span[title]")).ToHaveTextAsync(["C1", "C2", "C3", "C5"]);
+        await Expect(Cells(officer).Locator(".ant-select-content")).ToHaveTextAsync(["C1", "C2", "C3", "C5"]);
 
         await officer.Button("Save").ClickAsync();
         await Expect(Cells(officer)).ToHaveTextAsync(["C1", "11", "C2", "2", "C3", "30", "C5", "50"]);

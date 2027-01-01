@@ -10,11 +10,12 @@ internal static class Settings
 {
     private const string AllSignIns = "signIns";
     private const string Requires = "requires";
+    private const string Claims = "claims";
 
     // What the settings of the one sign-in were under before there could be several.
     private const string OneSignIn = "signIn";
 
-    private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires];
+    private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires, Claims];
 
     public static Application? Application(IConfiguration settings, List<Problem> problems)
     {
@@ -46,10 +47,10 @@ internal static class Settings
             problems.Add(new Problem(ProblemCode.Unknown, "", "", $"There is no setting {OneSignIn}. Those of a sign-in are under {AllSignIns} and its name, such as {AllSignIns}:officers:address."));
         }
 
-        return application.SignIns.Keys.Select(name => (name, SignIn(settings, name, problems))).Where(one => one.Item2 is not null).ToDictionary(one => one.name, one => one.Item2!);
+        return application.SignIns.Keys.Select(name => (name, SignIn(settings, name, application.SignIns[name].BelongsTo, problems))).Where(one => one.Item2 is not null).ToDictionary(one => one.name, one => one.Item2!);
     }
 
-    private static SignInSettings? SignIn(IConfiguration settings, string signIn, List<Problem> problems)
+    private static SignInSettings? SignIn(IConfiguration settings, string signIn, BelongsTo? belongsTo, List<Problem> problems)
     {
         var name = $"{AllSignIns}:{signIn}";
         var before = problems.Count;
@@ -74,7 +75,14 @@ internal static class Settings
             problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting {name}:{Requires} names a claim and what it has to be, such as --{name}:{Requires}:hd example.com."));
         }
 
-        return problems.Count > before ? null : new SignInSettings(new Uri(address!), client!, secret!, claims.ToDictionary(claim => claim.Key, claim => claim.Value!));
+        var code = belongsTo is null ? null : Text(settings, $"{name}:{Claims}:{belongsTo.Entity}",
+            $"which claim of an account has the {belongsTo.Field} of its {belongsTo.Entity}, such as --{name}:{Claims}:{belongsTo.Entity} {belongsTo.Entity}_{belongsTo.Field}", problems);
+        foreach (var other in settings.GetSection($"{name}:{Claims}").GetChildren().Where(other => !string.Equals(other.Key, belongsTo?.Entity, StringComparison.OrdinalIgnoreCase)))
+        {
+            problems.Add(new Problem(ProblemCode.Unknown, "", "", $"The setting {other.Path} is for nothing. The application says with \"belongsTo\" in sign-ins/{signIn}.json what people belong to."));
+        }
+
+        return problems.Count > before ? null : new SignInSettings(new Uri(address!), client!, secret!, claims.ToDictionary(claim => claim.Key, claim => claim.Value!), code);
     }
 
     /// <summary>Who somebody is must not be read or changed on its way.</summary>
@@ -97,4 +105,5 @@ internal static class Settings
 /// <param name="Client">What it calls Slipway.</param>
 /// <param name="Secret">What Slipway proves with that it is this client.</param>
 /// <param name="Requires">What an account has to have to be let in, by the name of the claim that says it. Whoever vouches for everybody, as Google does, says so of each account.</param>
-internal sealed record SignInSettings(Uri Address, string Client, string Secret, IReadOnlyDictionary<string, string> Requires);
+/// <param name="Code">The claim that says to which record somebody belongs, or null when the application asks nothing of that.</param>
+internal sealed record SignInSettings(Uri Address, string Client, string Secret, IReadOnlyDictionary<string, string> Requires, string? Code);

@@ -11,11 +11,14 @@ namespace Slipway.Server;
 /// <param name="Color">The main colour, or null when the site has none of its own. White text on it can be read, and so can text of this colour on white.</param>
 /// <param name="Pages">In the order of the menu, and none when the person has no use of the site.</param>
 /// <param name="RecordPages">Those that show one record each, which the tables open. They are in no menu.</param>
-internal sealed record SiteView(string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages)
+/// <param name="Missing">The record to which the person belongs by the sign-in, when it is not there yet, or null.</param>
+internal sealed record SiteView(string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages, MissingView? Missing)
 {
-    public static SiteView Of(Application application, Site site, IReadOnlyList<string> roles, string language)
+    public static SiteView Of(Application application, Site site, Person person, string language)
     {
-        return new(site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)));
+        var roles = person.Roles;
+        return new(site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)),
+            person.Belongs is { Record: null } missing ? new MissingView(application.Entities[missing.Entity].Label[language], missing.Code) : null);
 
         PageView[] Of(IEnumerable<string> pages) =>
         [
@@ -27,6 +30,10 @@ internal sealed record SiteView(string Label, string Language, string TimeZone, 
         ];
     }
 }
+
+/// <param name="Label">What its kind is called.</param>
+/// <param name="Code">What the sign-in says, by which somebody can add it.</param>
+internal sealed record MissingView(string Label, string Code);
 
 internal sealed record PageView(string Name, string Label, IReadOnlyList<PartView> Content);
 

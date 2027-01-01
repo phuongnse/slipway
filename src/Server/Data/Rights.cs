@@ -17,26 +17,34 @@ internal sealed class Rights(Application application, Sql sql)
     public Right Of(Person person, RecordAction action, string entity, string table = Orders.Own, string? workflow = null) => new(
     [
         .. application.GrantsOf(person.Roles, action, entity, workflow)
-            .Select(grant => (Condition: grant.Only is { } only ? SqlCondition.Of(only, table, field => BelongsTo(entity, field, table)) : null, grant.Fields))
+            .Select(grant => (Condition: grant.Only is { } only ? SqlCondition.Of(only, table, field => BelongsTo(person, entity, field, table)) : null, grant.Fields))
             .GroupBy(grant => grant.Condition)
             .Select(same => new RightPart(same.Key, same.Any(grant => grant.Fields is null) ? null : same.SelectMany(grant => grant.Fields!).ToHashSet())),
     ]);
 
     /// <summary>
-    /// Writes whether the person belongs to a record. What they belong to is found once, before the records are looked at.
-    /// So an index finds these also when there is another way for a record to be let in.
+    /// Writes whether the person belongs to a record, by the sign-in through which they have come or by what other records
+    /// say. What they belong to is found once, before the records are looked at. So an index finds these also when there
+    /// is another way for a record to be let in.
     /// </summary>
     /// <param name="field">The field that refers to it, or null for the record itself.</param>
-    private string BelongsTo(string entity, string? field, string table)
+    private string BelongsTo(Person person, string entity, string? field, string table)
     {
         var to = field is null ? entity : application.Entities[entity].Fields.Single(one => one.Name == field).To!;
-        var from = application.MembersOf(to)!;
-        var (person, of, only) = application.Entities[from].Members!;
-        var (who, what, key) = ($"{Member}.{Sql.Column(person)}", $"{Member}.{Sql.Column(of)}", $"{table}.{(field is null ? Sql.Id : Sql.Column(field))}");
+        var key = $"{table}.{(field is null ? Sql.Id : Sql.Column(field))}";
+        var bySignIn = person.Belongs is { Record: { } record } belongs && belongs.Entity == to ? $"'{record:D}'::uuid" : null;
+        if (application.MembersOf(to) is not { } from)
+        {
+            return bySignIn is null ? "false" : $"({key} IS NOT NULL AND {key} = {bySignIn})";
+        }
+
+        var (member, of, only) = application.Entities[from].Members!;
+        var (who, what) = ($"{Member}.{Sql.Column(member)}", $"{Member}.{Sql.Column(of)}");
         var counts = only is null ? "" : $" AND {SqlCondition.Of(only, Member)}";
 
         // None of it is ever neither true nor false, or a "not" before it would go wrong.
-        return $"({key} IS NOT NULL AND {key} = ANY (ARRAY(SELECT {what} FROM {sql.Table(from)} {Member} WHERE {who} = $1 AND {what} IS NOT NULL{counts})))";
+        var byRecords = $"ARRAY(SELECT {what} FROM {sql.Table(from)} {Member} WHERE {who} = $1 AND {what} IS NOT NULL{counts})";
+        return $"({key} IS NOT NULL AND {key} = ANY ({(bySignIn is null ? byRecords : $"{byRecords} || {bySignIn}")}))";
     }
 }
 

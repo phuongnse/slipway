@@ -61,7 +61,9 @@ export function ReferenceInput({
       onOpenChange={setOpen}
       loading={open && waiting}
       options={found.map((record) => ({ value: record.id, label: record.text }))}
-      labelRender={() => <span title={text}>{text}</span>}
+      // A text alone, which the library also shows to whoever points at it. An element would need that added, and then it
+      // would be there twice while the record is among those that can be chosen.
+      labelRender={() => text ?? ''}
       notFoundContent={
         waiting ? words.searching : answer?.problem ? words.failed[answer.problem.reason] : words.nothingFound
       }

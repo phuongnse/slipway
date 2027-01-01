@@ -18,11 +18,11 @@ public sealed class CommandsTests : IAsyncLifetime
         await DoneAsync("give", "programme-keeper", "b");
         await DoneAsync("give", "officer", "b");
         await DoneAsync("give", "officer", "b");
-        Assert.Equal(["a: no role", "b: officer, programme-keeper"], await PeopleAsync());
+        Assert.Equal(["a: no role given", "b: officer, programme-keeper"], await PeopleAsync());
 
         await DoneAsync("take", "officer", "b");
         await DoneAsync("take", "officer", "b");
-        Assert.Equal(["a: no role", "b: programme-keeper"], await PeopleAsync());
+        Assert.Equal(["a: no role given", "b: programme-keeper"], await PeopleAsync());
     }
 
     [Fact]
@@ -36,7 +36,7 @@ public sealed class CommandsTests : IAsyncLifetime
         var id = errors.Split(Environment.NewLine)[1].Split(' ')[0];
         await DoneAsync("give", "officer", id);
         Assert.Contains($"{id}  a: officer", await DoneAsync("people"), StringComparison.Ordinal);
-        Assert.Contains("  a: no role", await DoneAsync("people"), StringComparison.Ordinal);
+        Assert.Contains("  a: no role given", await DoneAsync("people"), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -47,8 +47,8 @@ public sealed class CommandsTests : IAsyncLifetime
 
         var people = (await DoneAsync("people")).Split(Environment.NewLine);
 
-        Assert.Single(people, line => line.EndsWith("  a: no role  (issuer)", StringComparison.Ordinal));
-        Assert.Single(people, line => line.EndsWith("  a: no role  (https://example.com)", StringComparison.Ordinal));
+        Assert.Single(people, line => line.EndsWith("  a: no role given  (issuer)", StringComparison.Ordinal));
+        Assert.Single(people, line => line.EndsWith("  a: no role given  (https://example.com)", StringComparison.Ordinal));
     }
 
     [Fact]
@@ -70,7 +70,7 @@ public sealed class CommandsTests : IAsyncLifetime
 
         await DoneAsync("take", "stranger", "a");
 
-        Assert.Equal(["a: no role"], await PeopleAsync());
+        Assert.Equal(["a: no role given"], await PeopleAsync());
     }
 
     [Fact]
