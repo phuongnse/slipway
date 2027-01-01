@@ -4,6 +4,8 @@ export const vi: Words = {
   signOut: 'Đăng xuất',
   menu: 'Menu',
   nothingForYou: 'Ở đây chưa có gì dành cho bạn. Hãy nhờ người quản lý Slipway cấp vai trò cho bạn.',
+  notThereYet: (what, code) => `Ở đây chưa có “${what}” ${code}.`,
+  askToAdd: 'Hãy nhờ người quản lý ứng dụng này thêm vào, rồi tải lại trang.',
   noPage: 'Không có trang này, hoặc trang này không dành cho bạn.',
   toFirstPage: 'Về trang đầu',
   again: 'Thử lại',

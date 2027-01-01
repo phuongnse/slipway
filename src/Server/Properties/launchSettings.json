@@ -8,7 +8,11 @@
         "database": "Host=localhost;Port=54320;Username=slipway;Password=only-for-trying",
         "signIns__officers__address": "http://localhost:54380/realms/slipway",
         "signIns__officers__client": "slipway",
-        "signIns__officers__secret": "only-for-trying"
+        "signIns__officers__secret": "only-for-trying",
+        "signIns__companies__address": "http://localhost:54380/realms/companies",
+        "signIns__companies__client": "slipway",
+        "signIns__companies__secret": "only-for-trying",
+        "signIns__companies__claims__company": "company_code"
       }
     }
   }

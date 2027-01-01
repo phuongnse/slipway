@@ -5,7 +5,7 @@ import { Look } from './Look'
 import { NoPage, Problem } from './Problem'
 import { RecordPage } from './RecordPage'
 import { RecordTable } from './RecordTable'
-import type { PageView } from './server'
+import type { MissingView, PageView } from './server'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
@@ -17,6 +17,7 @@ const plain = {
   color: null,
   pages: [],
   recordPages: [],
+  missing: null,
 }
 
 /** One site as the server says that this person sees it, with one of its pages open. */
@@ -70,6 +71,8 @@ export function Site({
           <Content page={open} api={api} site={address} />
         ) : pages.length > 0 ? (
           <NoPage />
+        ) : value.missing ? (
+          <NotThereYet {...value.missing} />
         ) : (
           <NothingYet />
         )}
@@ -163,6 +166,12 @@ const Content = ({ page, api, site }: { page: PageView; api: string; site: strin
     </Flex>
   </>
 )
+
+/** For somebody who belongs to what is not there yet, such as a company that nobody has added. */
+function NotThereYet({ label, code }: MissingView) {
+  const words = useWords()
+  return <Result title={words.notThereYet(label, code)} subTitle={words.askToAdd} />
+}
 
 /** For somebody who has no use of any page. */
 function NothingYet() {

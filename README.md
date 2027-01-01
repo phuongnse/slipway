@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Each of them finds in the menu what waits for them. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Each of them finds in the menu what waits for them. Companies follow their own applications on a site of their own. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -20,7 +20,7 @@ docker compose up --wait
 dotnet run --project src/Server
 ```
 
-Open http://localhost:5080 and sign in as `programme-keeper`. The password is the same word.
+Open http://localhost:5080, choose the office, and sign in as `programme-keeper`. The password is the same word.
 
 Slipway knows you now, but you may not do anything yet. Give yourself a role, in a second terminal:
 
@@ -28,11 +28,13 @@ Slipway knows you now, but you may not do anything yet. Give yourself a role, in
 dotnet run --project src/Server -- give programme-keeper programme-keeper
 ```
 
-The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with their roles.
+The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with the roles that were given to them.
 
 The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: open Applications in the menu, press Add, and choose a company, a programme and the products by typing a part of their names. The first list in the menu has what waits to be assessed. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
 
 Who proposed a permit cannot issue it. To be the second officer, give `programme-keeper` the role `officer` too, and sign in with that account: the second list has the application, and on its page you can issue the permit, or send the application back with a reason.
+
+Companies have a site of their own, with accounts of their own: `first-company` and `second-company`, each with its name as the password. Go to http://localhost:5080 again, choose the companies, and sign in as `first-company`. Slipway says that the company `DN-0001` is not there yet. Add a company with this code as `programme-keeper` and load the page again. Whoever comes from it now sees its applications, how far each one is, and why one was refused. Nobody had to give them a role. The code of the second company is `DN-0002`.
 
 The page speaks Vietnamese or English, as your browser asks.
 
@@ -67,6 +69,22 @@ When you register Slipway, you are asked which addresses people may be sent back
 - `/signout-callback-officers`, for after signing out. Keycloak and Microsoft Entra ID need this one too. Google does not, since it cannot sign people out for Slipway.
 
 An environment variable has two underscores in place of each colon, such as `signIns__officers__secret`.
+
+### From which company somebody is
+
+A sign-in can also say from which company somebody is, or to which other record they belong. The file then names the kind of record and the field that has the code, and it can give a role to whoever comes that way. This is `sign-ins/companies.json` of the sample:
+
+```json
+{
+  "label": { "vi": "Doanh nghiệp", "en": "Companies" },
+  "belongsTo": { "company": "code" },
+  "role": "applicant"
+}
+```
+
+The setting `signIns:companies:claims:company` says where the code stands in an account, such as `company_code`. It has to be in the ID token, and an account that has none there, or more than one, is not let in. Slipway reads it only when somebody signs in, so a code that is changed there, or an account that is closed, counts from the next sign-in, at the latest after 12 hours.
+
+**Make sure that people cannot change the code in their own account.** Whoever could would see what belongs to any company.
 
 ## Change something
 

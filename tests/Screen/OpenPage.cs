@@ -20,14 +20,14 @@ internal sealed class OpenPage : IAsyncDisposable
 
     public ILocator Dialog => Page.GetByRole(AriaRole.Dialog);
 
-    public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB", int width = 1280)
+    public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB", int width = 1280, string address = "/")
     {
         // Somewhere else than where the application is used, and behind UTC: a date that goes through a time there becomes another day.
         var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, TimezoneId = "America/Lima", ViewportSize = new() { Width = width, Height = 720 } });
         // The browser says by itself that it blocked a style, but not which one.
         await context.AddInitScriptAsync("document.addEventListener('securitypolicyviolation', blocked => console.error('Blocked by ' + blocked.effectiveDirective + ': ' + blocked.sample))");
         var page = await context.NewPageAsync();
-        await page.GotoAsync("/");
+        await page.GotoAsync(address);
         await page.Locator("#username").FillAsync(account);
         await page.Locator("#password").FillAsync(account);
         await page.Locator("#kc-login").ClickAsync();

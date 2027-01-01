@@ -36,7 +36,7 @@ internal static class Api
     private static void MapSite(this RouteGroupBuilder api, string site)
     {
         api.MapGet("", ([FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
-            TypedResults.Ok(SiteView.Of(application, application.Sites[site], SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application))));
+            TypedResults.Ok(SiteView.Of(application, application.Sites[site], SignIn.PersonOf(person), BrowserLanguage.Of(request, application))));
         api.MapRecords();
     }
 

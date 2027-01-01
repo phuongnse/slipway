@@ -64,6 +64,7 @@ public static partial class ApplicationFolder
         private HashSet<string> _pages = [];
         private HashSet<string> _workflows = [];
         private HashSet<string> _signIns = [];
+        private HashSet<string> _roles = [];
 
         // Each entity whose file is right. What names a field of another would have a second problem for the same mistake.
         private Dictionary<string, Entity> _sound = [];
@@ -92,11 +93,12 @@ public static partial class ApplicationFolder
             _pages = NamesIn("pages/");
             _workflows = NamesIn("workflows/");
             _signIns = NamesIn("sign-ins/");
+            _roles = NamesIn("roles/");
             var entities = Files("entities/", Entity);
             _sound = entities.Where(entity => !Problems.Any(problem => problem.File == $"entities/{entity.Key}.json")).ToDictionary();
             var application = new Application(
                 name, _languages, timeZone, entities, Files("workflows/", Workflow), Files("pages/", Page), Files("roles/", Role),
-                Files("sign-ins/", file => file.Object(signIn => new SignIn(signIn.Required("label", Label, _noLabel)))), Files("sites/", Site));
+                Files("sign-ins/", SignIn), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
@@ -124,6 +126,53 @@ public static partial class ApplicationFolder
             }
 
             return application;
+        }
+
+        private SignIn SignIn(JsonPlace file) => file.Object(signIn =>
+        {
+            var label = signIn.Required("label", Label, _noLabel);
+            var belongsTo = signIn.Optional("belongsTo", BelongsTo, null);
+            return new SignIn(label, belongsTo, signIn.Optional("role", role =>
+            {
+                var name = role.Text();
+                if (name.Length > 0 && !_roles.Contains(name))
+                {
+                    role.Say(ProblemCode.Unknown, $"There is no role \"{name}\". It would be the file roles/{name}.json.");
+                }
+                else if (belongsTo is null)
+                {
+                    // Where everybody can have an account, everybody would have the role.
+                    role.Say(ProblemCode.Value, "A sign-in gives a role only to whoever belongs to something. Say to what with \"belongsTo\".");
+                }
+
+                return name;
+            }, (string?)null));
+        });
+
+        private BelongsTo? BelongsTo(JsonPlace place)
+        {
+            var before = Problems.Count;
+            var found = place.Map((entity, field) =>
+            {
+                var name = field.Text();
+                if (!_entities.Contains(entity))
+                {
+                    field.Say(ProblemCode.Unknown, $"There is no entity \"{entity}\". It would be the file entities/{entity}.json.");
+                }
+                else if (name.Length > 0 && _sound.TryGetValue(entity, out var of)
+                    && !of.Fields.Any(one => one.Name == name && one is { Type: FieldType.Text, Multiline: false, Required: true, Unique: true }))
+                {
+                    field.Say(ProblemCode.Value, $"A text of \"{entity}\" that is required and unique belongs here, or a code could stand for no record or for two. \"{name}\" is none.");
+                }
+
+                return name;
+            });
+            if (Problems.Count == before && found.Count != 1)
+            {
+                place.Say(ProblemCode.Value, "One entity and its field with the code belong here, such as { \"company\": \"code\" }.");
+            }
+
+            return found.Select(one => new BelongsTo(one.Key, one.Value)).FirstOrDefault();
         }
 
         private void FindSignInsWithoutSite(Application application)
@@ -190,10 +239,10 @@ public static partial class ApplicationFolder
                 foreach (var (index, grant) in role.Records.Index())
                 {
                     foreach (var to in (grant.Only?.Belongings ?? []).Select(field => field is null ? grant.Entity : application.Entities[grant.Entity].Fields.Single(one => one.Name == field).To!)
-                        .Where(to => application.MembersOf(to) is null).Distinct())
+                        .Where(to => application.MembersOf(to) is null && !application.SignIns.Values.Any(signIn => signIn.BelongsTo?.Entity == to)).Distinct())
                     {
                         Problems.Add(new Problem(ProblemCode.Value, $"roles/{name}.json", $"/records/{index}/only",
-                            $"Nothing says who belongs to the records of \"{to}\". An entity does with \"members\": {{ \"person\": ..., \"of\": ... }}, which name a field for a person and one that refers to \"{to}\"."));
+                            $"Nothing says who belongs to the records of \"{to}\". An entity does with \"members\": {{ \"person\": ..., \"of\": ... }}, which name a field for a person and one that refers to \"{to}\". A sign-in does with \"belongsTo\": {{ \"{to}\": ... }}, which names a field with a code."));
                     }
                 }
             }

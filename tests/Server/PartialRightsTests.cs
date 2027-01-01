@@ -43,6 +43,35 @@ public sealed class PartialRightsTests : IAsyncLifetime
         Assert.Empty((await agent.Http.GetFromJsonAsync<JsonElement>($"{Api}/company/choices?search={Agents.Other}", Cancel)).EnumerateArray());
     }
 
+    /// <summary>A company by the sign-in is one beside those that records name.</summary>
+    [Fact]
+    public async Task Somebody_belongs_to_what_their_sign_in_says_and_to_what_records_say()
+    {
+        const string Company = "entities/company.json";
+        var company = Agents.Files.Last(file => file.File == Company).Content.Replace("\"maxLength\": 9 }", "\"maxLength\": 20, \"unique\": true }", StringComparison.Ordinal);
+        // Each account there says that it is of guests.example.
+        await using var slipway = await Agents.StartAsync(
+            [.. Installation.SignIn("guests", await Keycloak.GuestsAsync()), "--signIns:guests:claims:company", "hd"],
+            (Company, company),
+            ("sign-ins/guests.json", """{ "label": { "vi": "Khách", "en": "Guests" }, "belongsTo": { "company": "code" }, "role": "agent" }"""),
+            ("sites/shop.json", """{ "label": { "vi": "Cửa hàng", "en": "Shop" }, "signIn": "guests", "pages": ["companies"] }"""));
+        await slipway.RunSqlAsync($"""UPDATE "app-permits".company SET code = 'guests.example' WHERE code = '{Agents.Other}'""");
+        using var guest = new Browser(slipway.Address);
+        (await guest.SignInAsync("officer", "/permits/shop")).Dispose();
+
+        Assert.Equal(["P2"], await CodesOfAsync());
+
+        await slipway.RunSqlAsync(
+            """
+            INSERT INTO "app-permits".agent (_id, _version, person, company, status)
+              SELECT gen_random_uuid(), 1, person.id, company._id, 'confirmed' FROM slipway.person, "app-permits".company WHERE issuer LIKE '%/guests' AND code = 'A'
+            """);
+        Assert.Equal(["P1", "P2"], await CodesOfAsync());
+
+        async Task<List<string?>> CodesOfAsync() => [.. (await guest.Http.GetFromJsonAsync<JsonElement>("/api/permits/shop/records/paper?sort=code", Cancel))
+            .GetProperty("records").EnumerateArray().Select(paper => paper.GetProperty("values").GetProperty("code").GetString())];
+    }
+
     /// <summary>Whatever somebody tries with it, they cannot tell it from one that was never there.</summary>
     [Fact]
     public async Task What_belongs_to_others_is_as_if_it_were_not_there()

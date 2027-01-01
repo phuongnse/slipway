@@ -47,9 +47,13 @@ internal static class Agents
     /// back by the keeper, and have a row for each company. The programme keeper has signed in and acts for A alone.
     /// </summary>
     /// <param name="more">Files that are changed beside these.</param>
-    public static async Task<Installation> StartAsync(params (string File, string Content)[] more)
+    public static Task<Installation> StartAsync(params (string File, string Content)[] more) => StartAsync([], more);
+
+    /// <param name="settings">Those that it has beside the usual ones.</param>
+    /// <param name="more">Files that are changed beside these.</param>
+    public static async Task<Installation> StartAsync(string[] settings, params (string File, string Content)[] more)
     {
-        var slipway = await Installation.StartAsync(changes: [.. Files, .. more]);
+        var slipway = await Installation.StartAsync(null, settings, [.. Files, .. more]);
         (await slipway.SignedInAsync("programme-keeper")).Dispose();
         (await slipway.SignedInAsync("officer")).Dispose();
         await slipway.RunSqlAsync(

@@ -32,7 +32,7 @@ public class StartTests
         var database = await Postgres.NewDatabaseAsync();
 
         // Some systems write the names of environment variables in capitals.
-        string[] settings = [.. Installation.Settings(database, "http://127.0.0.1:1", sample).Select(setting => setting.Replace("signIns:officers", "SIGNINS:OFFICERS", StringComparison.Ordinal))];
+        string[] settings = [.. Installation.Settings(database, "http://127.0.0.1:1", sample).Concat(Installation.OfCompanies("http://127.0.0.1:1")).Select(setting => setting.Replace("signIns:officers", "SIGNINS:OFFICERS", StringComparison.Ordinal))];
         await using var app = await SlipwayServer.BuildAsync(settings);
         await app.StartAsync(TestContext.Current.CancellationToken);
     }
@@ -48,7 +48,7 @@ public class StartTests
         var sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
         (code, _, errors) = await Installation.RunAsync("--application", sample);
         Assert.Equal(1, code);
-        Assert.All(["--database", "--signIns:officers:address", "--signIns:officers:client", "signIns__officers__secret"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
+        Assert.All(["--database", "--signIns:officers:address", "--signIns:officers:client", "signIns__officers__secret", "--signIns:companies:address", "--signIns:companies:claims:company"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -75,6 +75,8 @@ public class StartTests
     [InlineData("signIns:officers:require:hd", "example.com", "signIns:officers:require")]
     [InlineData("signIns:officers:requires", "example.com", "signIns:officers:requires")]
     [InlineData("signIns:officers:requires:hd", "", "signIns:officers:requires")]
+    [InlineData("signIns:officers:claims", "company_code", "signIns:officers:claims")]
+    [InlineData("signIns:officers:claims:company", "code", "signIns:officers:claims:company")]
     [InlineData("signIns:guests:address", "https://example.com", "signIns:guests")]
     // The name from before there could be several.
     [InlineData("signIn:officers:requires:hd", "example.com", "signIn")]
