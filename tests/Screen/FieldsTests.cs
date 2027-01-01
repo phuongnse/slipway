@@ -26,8 +26,6 @@ public sealed class FieldsTests : IAsyncLifetime
     {
         await using var keeper = await OpenAsync();
         await keeper.Button("Add").ClickAsync();
-        // Until then the form still moves, and a click can miss the field.
-        await Expect(keeper.Dialog.GetByLabel("Name")).ToBeFocusedAsync();
 
         await ChooseAsync(keeper, "Direction", "Export");
         await keeper.SaveAsync(("Name", "First"), ("Days", "1234"));
@@ -79,7 +77,7 @@ public sealed class FieldsTests : IAsyncLifetime
         await keeper.Button("Change").ClickAsync();
         await Expect(keeper.Dialog.GetByTitle("Small")).ToBeVisibleAsync();
 
-        await keeper.Dialog.GetByLabel("Size").HoverAsync(new() { Force = true });
+        await keeper.Select("Size").HoverAsync();
         await keeper.Dialog.Locator(".ant-select-clear").ClickAsync();
         await keeper.SaveAsync();
 
@@ -107,7 +105,7 @@ public sealed class FieldsTests : IAsyncLifetime
 
     private static async Task ChooseAsync(OpenPage page, string field, string choice)
     {
-        await page.Dialog.GetByLabel(field).ClickAsync(new() { Force = true });
+        await page.Select(field).ClickAsync();
         // The list lies outside of the form.
         await page.Page.Locator(".ant-select-dropdown").GetByTitle(choice, new() { Exact = true }).ClickAsync();
     }

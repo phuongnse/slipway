@@ -46,7 +46,8 @@ public sealed class IssuingTests : IAsyncLifetime
         await Expect(officer.Row("Proposed → Submitted")).ToContainTextAsync("Proposed by: programme-keeper → empty");
 
         await keeper.Page.ReloadAsync();
-        await Expect(keeper.Page.GetByText("Too few").First).ToBeVisibleAsync();
+        // The history has it too, with more around it.
+        await Expect(keeper.Page.GetByText("Too few", new() { Exact = true })).ToBeVisibleAsync();
         await RunAsync(keeper, "Propose");
         await officer.Page.ReloadAsync();
         await RunAsync(officer, "Issue");

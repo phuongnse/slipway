@@ -136,7 +136,8 @@ public sealed class PartialRightsTests
         await clerk.Button("Save").ClickAsync();
 
         await Expect(clerk.Page.GetByRole(AriaRole.Heading, new() { Name = "N1" })).ToBeVisibleAsync();
-        await Expect(clerk.Page.GetByText("Urgent")).ToBeVisibleAsync();
+        // The history below has it too, with more around it.
+        await Expect(clerk.Page.GetByText("Urgent", new() { Exact = true })).ToBeVisibleAsync();
         Assert.Equal(["N1 Urgent 1"], await slipway.ReadSqlAsync(
             """SELECT code || ' ' || note || ' ' || (SELECT count(*) FROM "app-permits"."paper.lines" WHERE _record = paper._id) FROM "app-permits".paper WHERE code = 'N1'"""));
         clerk.HasNoComplaints();
