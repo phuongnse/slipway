@@ -52,7 +52,7 @@ export function RecordHistory({
         {
           key: 'what',
           title: words.what,
-          render: (_, entry) => <What part={part} entry={entry} references={value!.references} />,
+          render: (_, entry) => <What part={part} entry={entry} value={value!} />,
         },
       ]}
       pagination={{
@@ -70,11 +70,21 @@ export function RecordHistory({
 
 type References = ShownHistory['references']
 
-function What({ part, entry, references }: { part: PartView; entry: HistoryEntry; references: References }) {
+function What({
+  part,
+  entry,
+  value: { references, workflows },
+}: {
+  part: PartView
+  entry: HistoryEntry
+  value: ShownHistory
+}) {
   const words = useWords()
   return (
-    <Flex vertical>
+    // A text can have several lines.
+    <Flex vertical style={{ whiteSpace: 'pre-wrap' }}>
       {entry.added && <strong>{words.recordAdded}</strong>}
+      {entry.workflow && workflows[entry.workflow] && <strong>{workflows[entry.workflow]}</strong>}
       {part.fields.map((field) => {
         const change = entry.fields[field.name]
         return (

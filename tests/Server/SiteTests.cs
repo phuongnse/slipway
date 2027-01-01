@@ -66,8 +66,8 @@ public sealed partial class SiteTests : IAsyncLifetime
 
         Assert.Equal(
             [
-                """{"name":"days","label":"Days","type":"integer","required":false,"maxLength":null,"min":-1,"max":90,"choices":[],"to":null}""",
-                """{"name":"direction","label":"Direction","type":"choice","required":true,"maxLength":null,"min":null,"max":null,"choices":[{"name":"import","label":"Import"},{"name":"export","label":"Export"}],"to":null}""",
+                """{"name":"days","label":"Days","type":"integer","entered":true,"required":false,"maxLength":null,"multiline":false,"min":-1,"max":90,"choices":[],"to":null}""",
+                """{"name":"direction","label":"Direction","type":"choice","entered":true,"required":true,"maxLength":null,"multiline":false,"min":null,"max":null,"choices":[{"name":"import","label":"Import"},{"name":"export","label":"Export"}],"to":null}""",
             ],
             site.GetProperty("pages")[0].GetProperty("content")[0].GetProperty("fields").EnumerateArray().Select(field => field.GetRawText()));
     }

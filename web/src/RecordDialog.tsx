@@ -1,23 +1,26 @@
 import { Form, Modal } from 'antd'
-import { useId, useState } from 'react'
+import { useId, useMemo, useState } from 'react'
 import type { Records } from './api'
 import { focusFirst, RecordForm, type Entry } from './RecordForm'
-import type { ListedRecord, PartView } from './server'
+import type { ListedRecord, PartView, WorkflowView } from './server'
 import { useWords } from './words'
 
-/** The form for a record in a dialog over the table that has it. */
+/** The form for a record, or for what a workflow asks about one, in a dialog over the page that shows it. */
 export function RecordDialog({
-  table,
+  part,
   records,
   application,
   record,
+  workflow,
   close,
   saved,
 }: {
-  table: PartView
+  part: PartView
   records: Records
   application: string
   record?: ListedRecord
+  /** The one to run on the record, or nothing when the record itself is changed or added. */
+  workflow?: WorkflowView
   close: () => void
   saved: () => void
 }) {
@@ -25,13 +28,14 @@ export function RecordDialog({
   const id = useId()
   const [form] = Form.useForm<Entry>()
   const [busy, setBusy] = useState(false)
+  const asked = useMemo(() => (workflow ? { ...part, fields: workflow.asks, rows: [] } : part), [part, workflow])
   return (
     <Modal
       open
       // In its place in the page. Outside of it, Ant Design would add a style without the code that the policy asks for.
       getContainer={false}
-      title={`${record ? words.update : words.create}: ${table.label}`}
-      okText={words.save}
+      title={`${workflow?.label ?? (record ? words.update : words.create)}: ${part.label}`}
+      okText={workflow?.label ?? words.save}
       cancelText={words.cancel}
       // Not Ant Design's own sign that it is busy: after a fast answer that never goes away, unseen, and is read out.
       // It belongs to the form, though it stands outside of it, so the Enter key does what a click on it does.
@@ -42,17 +46,18 @@ export function RecordDialog({
       onCancel={close}
       afterOpenChange={(open) => {
         if (open) {
-          focusFirst(form, id, table)
+          focusFirst(form, id, asked)
         }
       }}
     >
       <RecordForm
         id={id}
         form={form}
-        part={table}
+        part={asked}
         records={records}
         application={application}
         record={record}
+        workflow={workflow?.name}
         busy={busy}
         setBusy={setBusy}
         saved={saved}

@@ -38,8 +38,8 @@ const namesIn = (record?: Known): Shared['texts'] =>
     ),
   )
 
-/** The fields that somebody enters. The others Slipway gives itself. */
-const asked = (fields: FieldView[]) => fields.filter(({ type }) => type !== 'autoNumber')
+/** The fields that somebody enters. */
+const asked = (fields: FieldView[]) => fields.filter(({ entered }) => entered)
 
 /** Lets somebody begin with the first field of a form that has just come up. */
 export function focusFirst(form: FormInstance<Entry>, id: string, { fields }: PartView) {
@@ -50,7 +50,7 @@ export function focusFirst(form: FormInstance<Entry>, id: string, { fields }: Pa
   }
 }
 
-/** Asks for a new record or for one that is there, with its rows. What is wrong with them the server says. */
+/** Asks for a new record or for one that is there, with its rows, or for what a workflow needs. What is wrong with them the server says. */
 export function RecordForm({
   id,
   form,
@@ -58,6 +58,7 @@ export function RecordForm({
   records,
   application,
   record,
+  workflow,
   busy,
   setBusy,
   changed,
@@ -70,6 +71,8 @@ export function RecordForm({
   records: Records
   application: string
   record?: Known
+  /** The name of the one that the record is to go through with what is entered. Without one, the record itself is saved. */
+  workflow?: string
   /** Nothing can be entered then. After it has saved, the form stays so. */
   busy: boolean
   setBusy: (busy: boolean) => void
@@ -109,6 +112,10 @@ export function RecordForm({
     const sent = part.rows.length > 0 ? rows : undefined
     if (!known) {
       return (await records.create({ values, rows: sent })).id
+    }
+
+    if (workflow) {
+      return (await records.run(known, workflow, values)).id
     }
 
     const other = Object.entries(values).filter(([name, value]) => value !== (known.values[name] ?? ''))
@@ -227,7 +234,8 @@ export function RecordForm({
       saved(await store(entered))
     } catch (thrown) {
       let why = failed(thrown)
-      if (why.reason === 'changed' && known) {
+      // Whoever runs a workflow has to look at the record again first, and that is not in this form.
+      if (why.reason === 'changed' && known && !workflow) {
         try {
           await takeOver(known.id, entered)
         } catch (also) {
@@ -245,7 +253,12 @@ export function RecordForm({
 
   return (
     <Flex vertical gap="middle">
-      {problem && <Alert type="error" title={words.failed[problem.reason]} />}
+      {problem && (
+        <Alert
+          type="error"
+          title={words.failed[workflow && problem.reason === 'changed' ? 'notNow' : problem.reason]}
+        />
+      )}
       <Form
         id={id}
         form={form}

@@ -71,6 +71,8 @@ export function recordsOf(application: string, entity: string) {
     create: (entered: Entered) => ask<RecordVersion>('POST', address, entered),
     update: ({ id, version }: RecordVersion, entered: Entered) =>
       ask<RecordVersion>('PATCH', `${address}/${id}`, { version, ...entered }),
+    run: ({ id, version }: RecordVersion, workflow: string, values: Entered['values']) =>
+      ask<RecordVersion>('POST', `${address}/${id}/workflows/${workflow}`, { version, values }),
   }
 }
 

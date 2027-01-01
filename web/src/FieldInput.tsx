@@ -46,7 +46,7 @@ export function FieldInput({
   row?: string
 }) {
   const { application, texts, chosen, changed } = useContext(SharedContext)
-  const { label, type, required, min, choices, to } = field
+  const { label, type, required, multiline, min, choices, to } = field
   const records = useMemo(() => (to ? recordsOf(application, to) : undefined), [application, to])
   const item = { name, required, ...(row ? { style: { marginBottom: 0 } } : { label }) }
   const control = { 'aria-required': required, 'aria-label': row, onChange: () => changed(path) }
@@ -72,12 +72,18 @@ export function FieldInput({
     </Form.Item>
   ) : (
     <Form.Item {...item}>
-      <Input
-        {...control}
-        autoComplete="off"
-        // Digits are all that a phone offers then, so not where a number can be below zero.
-        inputMode={min !== null && min >= 0 ? 'numeric' : undefined}
-      />
+      {multiline ? (
+        // Not a height that follows the text: Ant Design measures that with a second field, which it hides with a style
+        // that the policy of the page blocks, so people would see it.
+        <Input.TextArea {...control} rows={5} />
+      ) : (
+        <Input
+          {...control}
+          autoComplete="off"
+          // Digits are all that a phone offers then, so not where a number can be below zero.
+          inputMode={min !== null && min >= 0 ? 'numeric' : undefined}
+        />
+      )}
     </Form.Item>
   )
 }

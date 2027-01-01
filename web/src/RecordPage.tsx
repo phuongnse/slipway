@@ -1,10 +1,11 @@
-import { Button, Descriptions, Flex, Form, Spin, Table, Typography } from 'antd'
+import { App, Button, Descriptions, Flex, Form, Spin, Table, Typography } from 'antd'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { recordsOf, type Records } from './api'
 import { NoPage, Problem } from './Problem'
+import { RecordDialog } from './RecordDialog'
 import { focusFirst, RecordForm, type Entry } from './RecordForm'
 import { RecordHistory } from './RecordHistory'
-import type { PartView, ShownRecord, ShownRow } from './server'
+import type { PartView, ShownRecord, ShownRow, WorkflowView } from './server'
 import { alignOf, shown } from './shown'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
@@ -58,8 +59,20 @@ export function RecordPage({
     return <Problem problem={problem} again={again} />
   }
 
+  if (change && record && !record.mayUpdate) {
+    return <NoPage />
+  }
+
   return record && !change ? (
-    <Details part={part} records={records} record={record} timeZone={timeZone} address={address} />
+    <Details
+      part={part}
+      records={records}
+      application={application}
+      record={record}
+      timeZone={timeZone}
+      address={address}
+      again={again}
+    />
   ) : (
     <Editor
       part={part}
@@ -75,24 +88,43 @@ export function RecordPage({
 function Details({
   part,
   records,
+  application,
   record,
   timeZone,
   address,
+  again,
 }: {
   part: PartView
   records: Records
+  application: string
   record: ShownRecord
   timeZone: string
   address: string
+  /** Shows the record as it is now. */
+  again: () => void
 }) {
   const words = useWords()
+  const { message } = App.useApp()
+  const [running, setRunning] = useState<WorkflowView>()
+  const workflows = part.workflows.filter(({ name }) => record.workflows.includes(name))
   return (
     <>
       <Typography.Title>{record.title || part.label}</Typography.Title>
       <Flex vertical gap="large" align="start">
-        {part.mayUpdate && <Button href={`${address}/${record.id}/change`}>{words.update}</Button>}
+        <Flex gap="small" wrap>
+          {part.mayUpdate && record.mayUpdate && (
+            <Button href={`${address}/${record.id}/change`}>{words.update}</Button>
+          )}
+          {workflows.map((workflow) => (
+            <Button key={workflow.name} onClick={() => setRunning(workflow)}>
+              {workflow.label}
+            </Button>
+          ))}
+        </Flex>
         <Descriptions
           column={1}
+          // A text can have several lines.
+          style={{ whiteSpace: 'pre-wrap' }}
           items={part.fields.map((field) => ({
             key: field.name,
             label: field.label,
@@ -119,6 +151,21 @@ function Details({
         ))}
         <RecordHistory part={part} records={records} id={record.id} timeZone={timeZone} />
       </Flex>
+      {running && (
+        <RecordDialog
+          part={part}
+          records={records}
+          application={application}
+          record={record}
+          workflow={running}
+          close={() => setRunning(undefined)}
+          saved={() => {
+            setRunning(undefined)
+            void message.success(words.saved)
+            again()
+          }}
+        />
+      )}
     </>
   )
 }

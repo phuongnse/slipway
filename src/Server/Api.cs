@@ -26,7 +26,7 @@ internal static class Api
         var api = app.MapGroup($"/api/{application}").RequireAuthorization();
         api.MapGet("/sites/{site}", Results<Ok<SiteView>, NotFound> (string site, [FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
             application.Sites.TryGetValue(site, out var found)
-                ? TypedResults.Ok(SiteView.Of(application, found, SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application.Languages, application.Languages[0])))
+                ? TypedResults.Ok(SiteView.Of(application, found, SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application)))
                 : TypedResults.NotFound());
         api.MapRecords();
     }

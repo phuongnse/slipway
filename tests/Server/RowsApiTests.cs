@@ -39,7 +39,7 @@ public sealed class RowsApiTests : IAsyncLifetime
         var id = made.GetProperty("id").GetGuid();
         var row = Assert.Single(await _slipway.ReadSqlAsync("""SELECT _id::text FROM "app-permits"."permit.lines" """));
         Assert.Equal(
-            $$$$"""{"id":"{{{{id}}}}","version":1,"values":{"number":"GP-001","note":null},"references":{},"title":"GP-001","rows":{"lines":[{"id":"{{{{row}}}}","values":{"company":"{{{{company}}}}","days":"7"},"references":{"company":"C1"}}]}}""",
+            $$$$"""{"id":"{{{{id}}}}","version":1,"values":{"number":"GP-001","note":null},"references":{},"mayUpdate":true,"title":"GP-001","rows":{"lines":[{"id":"{{{{row}}}}","values":{"company":"{{{{company}}}}","days":"7"},"references":{"company":"C1"}}]},"workflows":[]}""",
             await _officer.Http.GetStringAsync($"{Records}/{id}", Cancel));
         Assert.DoesNotContain("rows", await _officer.Http.GetStringAsync(Records, Cancel), StringComparison.Ordinal);
 
@@ -50,10 +50,10 @@ public sealed class RowsApiTests : IAsyncLifetime
         // The moment is the only thing that is not known here.
         await _slipway.RunSqlAsync("UPDATE slipway.history SET at = '2026-03-01T20:30:00Z'");
         Assert.Equal(
-            $$$$$"""{"entries":[{"version":2,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":false,"fields":{},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"changed","changes":{"days":{"old":"7","new":"8"}},"unchanged":{"company":"{{{{{company}}}}}"}}]}},"""
-            + $$$$$"""{"version":1,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":true,"fields":{"number":{"old":null,"new":"GP-001"}},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"added","changes":{"company":{"old":null,"new":"{{{{{company}}}}}"},"days":{"old":null,"new":"7"}},"unchanged":{}}]}}],"""
+            $$$$$"""{"entries":[{"version":2,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":false,"workflow":null,"fields":{},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"changed","changes":{"days":{"old":"7","new":"8"}},"unchanged":{"company":"{{{{{company}}}}}"}}]}},"""
+            + $$$$$"""{"version":1,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":true,"workflow":null,"fields":{"number":{"old":null,"new":"GP-001"}},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"added","changes":{"company":{"old":null,"new":"{{{{{company}}}}}"},"days":{"old":null,"new":"7"}},"unchanged":{}}]}}],"""
             + $$$"""
-              "references":{"{{{company}}}":"C1"},"total":2,"pageSize":20}
+              "references":{"{{{company}}}":"C1"},"workflows":{},"total":2,"pageSize":20}
               """,
             await _officer.Http.GetStringAsync($"{Records}/{id}/history", Cancel));
     }

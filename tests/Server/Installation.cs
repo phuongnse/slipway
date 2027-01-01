@@ -126,7 +126,9 @@ internal sealed class Installation : IAsyncDisposable
 
         foreach (var (file, content) in changes)
         {
-            File.WriteAllText(Path.Combine(copy, file), content);
+            var path = Path.Combine(copy, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, content);
         }
 
         return copy;

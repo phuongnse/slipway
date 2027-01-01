@@ -48,6 +48,7 @@ export const vi: Words = {
     notAllowed: 'Bạn không có quyền làm việc này.',
     notFound: 'Mục này không còn nữa.',
     changed: 'Người khác vừa sửa mục này. Bạn đang thấy dữ liệu họ đã lưu. Hãy xem lại rồi lưu lần nữa.',
+    notNow: 'Việc này hiện không làm được, vì mục này đã thay đổi. Hãy tải lại trang để xem.',
     values: 'Có chỗ nhập chưa đúng.',
     signedOut: 'Bạn đã bị đăng xuất. Hãy đăng nhập lại ở tab mới, rồi quay lại đây và lưu lần nữa.',
     noAnswer: 'Máy chủ không trả lời. Hãy kiểm tra kết nối rồi thử lại.',

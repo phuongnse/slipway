@@ -97,7 +97,8 @@ internal static class Entry
         try
         {
             // The same letter can be written in two ways, such as ế as one character or as three. Only one is kept.
-            var text = typed.Normalize().Trim();
+            // And a line ends in one way, whatever the browser and its computer have.
+            var text = typed.Normalize().Trim().ReplaceLineEndings("\n");
             return text.Contains('\0', StringComparison.Ordinal) ? null : text; // PostgreSQL cannot hold it.
         }
         catch (ArgumentException)

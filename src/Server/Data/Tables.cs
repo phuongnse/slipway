@@ -97,7 +97,18 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
 
         foreach (var field in table.Fields.Where(field => columns?.ContainsKey(field.Name) != true))
         {
-            await RunAsync($"ALTER TABLE {sql.Table(table.Name)} ADD COLUMN {Sql.Column(field.Name)} {TypeOf(field.Type)}", cancel);
+            var (change, column) = ($"ALTER TABLE {sql.Table(table.Name)}", Sql.Column(field.Name));
+            if (field.Default is { } begins)
+            {
+                // The records that are there get it at once, without writing each of them. New ones are given it with all else.
+                // It is the name of a choice, letters and digits, so it cannot end the quotes.
+                await RunAsync($"{change} ADD COLUMN {column} {TypeOf(field.Type)} DEFAULT '{begins}'", cancel);
+                await RunAsync($"{change} ALTER COLUMN {column} DROP DEFAULT", cancel);
+            }
+            else
+            {
+                await RunAsync($"{change} ADD COLUMN {column} {TypeOf(field.Type)}", cancel);
+            }
         }
     }
 
@@ -215,7 +226,7 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
     {
         FieldType.Text or FieldType.Choice or FieldType.AutoNumber => "text",
         FieldType.Integer => "bigint",
-        FieldType.Reference => "uuid",
+        FieldType.Reference or FieldType.Person => "uuid",
         _ => throw new InvalidOperationException($"No column can hold a field of type {type}."),
     };
 

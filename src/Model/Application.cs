@@ -1,4 +1,5 @@
 using System.Diagnostics.CodeAnalysis;
+using Slipway.Model.Expressions;
 
 namespace Slipway.Model;
 
@@ -11,6 +12,7 @@ public sealed record Application(
     IReadOnlyList<string> Languages,
     TimeZoneInfo TimeZone,
     IReadOnlyDictionary<string, Entity> Entities,
+    IReadOnlyDictionary<string, Workflow> Workflows,
     IReadOnlyDictionary<string, Page> Pages,
     IReadOnlyDictionary<string, Role> Roles,
     IReadOnlyDictionary<string, Site> Sites)
@@ -18,6 +20,10 @@ public sealed record Application(
     /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
     public bool May(IEnumerable<string> roles, RecordAction action, string entity) =>
         roles.Any(name => Roles.TryGetValue(name, out var role) && role.Records.Any(grant => grant.Entity == entity && grant.May.Contains(action)));
+
+    /// <summary>Whether one of the roles lets somebody run a workflow. Whether a record is ready for it, its condition says.</summary>
+    public bool MayRun(IEnumerable<string> roles, string workflow) =>
+        roles.Any(name => Roles.TryGetValue(name, out var role) && role.Workflows.Contains(workflow));
 
     /// <summary>What can be done with the records of a table: there, or on the page that it opens.</summary>
     public IReadOnlyList<RecordAction> ActionsOf(Table table) => table.Opens is { } page ? Pages[page].Content[0].Actions : table.Actions;
@@ -34,8 +40,14 @@ public sealed record Application(
 /// </param>
 /// <param name="SortedBy">The fields by which its records can be listed in order. A list opens in that of the first.</param>
 /// <param name="Rows">The parts of a record that repeat, such as the products of an order.</param>
+/// <param name="UpdateWhen">The condition under which a record can be updated, or null when it always can. A workflow has one of its own.</param>
 public sealed record Entity(
-    IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy, IReadOnlyList<string> SortedBy, IReadOnlyList<RowKind> Rows);
+    IReadOnlyDictionary<string, string> Label,
+    IReadOnlyList<Field> Fields,
+    IReadOnlyList<string> ShownBy,
+    IReadOnlyList<string> SortedBy,
+    IReadOnlyList<RowKind> Rows,
+    Expression? UpdateWhen);
 
 /// <summary>
 /// A kind of rows that each record of an entity has. They belong to their record: whoever may see or change that may do
@@ -52,6 +64,9 @@ public sealed record RowKind(string Name, IReadOnlyDictionary<string, string> La
 /// <param name="Choices">What can be chosen, in the order in which people see it. Only a field of that type has any.</param>
 /// <param name="To">The entity whose records it refers to. Only a reference has this.</param>
 /// <param name="Format">How its numbers look. Only a field whose numbers Slipway gives has this.</param>
+/// <param name="Multiline">Whether a text can have more than one line.</param>
+/// <param name="WorkflowOnly">Whether only workflows give it a value, and nobody who adds or updates a record.</param>
+/// <param name="Default">The choice that a new record begins with, or null when it begins with none. Only a field for workflows has this.</param>
 public sealed record Field(
     string Name,
     IReadOnlyDictionary<string, string> Label,
@@ -63,7 +78,10 @@ public sealed record Field(
     long? Max,
     IReadOnlyList<Choice> Choices,
     string? To = null,
-    NumberFormat? Format = null)
+    NumberFormat? Format = null,
+    bool Multiline = false,
+    bool WorkflowOnly = false,
+    string? Default = null)
 {
     /// <summary>
     /// How long the texts can be that PostgreSQL is to find or to sort without reading all of them. It keeps them in an
@@ -76,8 +94,8 @@ public sealed record Field(
         .Where(field => field.Type is FieldType.Text or FieldType.AutoNumber)
         .Sum(field => (long?)field.MaxLength ?? LongestInIndex + 1) <= LongestInIndex;
 
-    /// <summary>Whether people enter it. What Slipway gives itself nobody enters or changes.</summary>
-    public bool IsEntered => Type != FieldType.AutoNumber;
+    /// <summary>Whether people enter it when they add or update a record.</summary>
+    public bool IsEntered => Type != FieldType.AutoNumber && !WorkflowOnly;
 }
 
 /// <param name="Name">What records keep, for good. People see the label.</param>
@@ -95,7 +113,25 @@ public enum FieldType
 
     /// <summary>A text such as D-2026-0001, which Slipway gives to each new record. Records that are older than the field have none.</summary>
     AutoNumber,
+
+    /// <summary>Somebody who has signed in, whatever they are called. Only a workflow writes one.</summary>
+    Person,
 }
+
+/// <summary>
+/// A step that a record takes, such as being refused. It asks for some fields, writes others by itself, and is done as a
+/// whole or not at all. Where a record stands its fields say, so nothing waits between two steps.
+/// </summary>
+/// <param name="Label">What people do with it, as it stands on a button.</param>
+/// <param name="Record">The entity whose records take it.</param>
+/// <param name="Requires">The condition under which a record can take it.</param>
+/// <param name="Asks">What somebody enters for it.</param>
+/// <param name="Writes">What it writes in each field. All of it is worked out from the record as it was before.</param>
+public sealed record Workflow(
+    IReadOnlyDictionary<string, string> Label, string Record, Expression Requires, IReadOnlyList<Ask> Asks, IReadOnlyDictionary<string, Expression> Writes);
+
+/// <param name="Required">Whether it has to be entered here, also where a record can do without.</param>
+public sealed record Ask(string Field, bool Required);
 
 /// <summary>What is on a page, the most important first. It never says where something stands.</summary>
 public sealed record Page(IReadOnlyDictionary<string, string> Label, IReadOnlyList<Part> Content);
@@ -106,10 +142,12 @@ public abstract record Part(string Of, IReadOnlyList<RecordAction> Actions);
 
 /// <summary>The records of an entity.</summary>
 /// <param name="Opens">The page on which one of them is shown, added and changed, or null when there is none. With one, the table has no actions of its own.</param>
-public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens) : Part(Of, Actions);
+/// <param name="Fields">Those that have a column, in the order of the columns.</param>
+public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens, IReadOnlyList<string> Fields) : Part(Of, Actions);
 
 /// <summary>One record with all its rows. It is alone on its page, which a table opens and no menu has.</summary>
-public sealed record SingleRecord(string Of, IReadOnlyList<RecordAction> Actions) : Part(Of, Actions);
+/// <param name="Workflows">Those that can be run there, in the order of their buttons.</param>
+public sealed record SingleRecord(string Of, IReadOnlyList<RecordAction> Actions, IReadOnlyList<string> Workflows) : Part(Of, Actions);
 
 /// <summary>Pages that belong together, in the order of the menu, and how they look. Whoever can use something on one of them can open it.</summary>
 /// <param name="Theme">What is its own in how it looks, or null when it looks as Slipway does by default.</param>
@@ -120,7 +158,8 @@ public sealed record Site(IReadOnlyDictionary<string, string> Label, IReadOnlyLi
 public sealed record Theme(string Color);
 
 /// <summary>What the people with a role may do. What nothing grants is refused.</summary>
-public sealed record Role(IReadOnlyList<Grant> Records);
+/// <param name="Workflows">Those that they may run. That is no right to update the records.</param>
+public sealed record Role(IReadOnlyList<Grant> Records, IReadOnlyList<string> Workflows);
 
 public sealed record Grant(string Entity, IReadOnlyList<RecordAction> May);
 
