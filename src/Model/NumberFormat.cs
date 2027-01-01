@@ -37,12 +37,12 @@ public sealed partial class NumberFormat
     }
 
     /// <summary>
-    /// What stands around the counter at a moment, such as "D-2026-{}". Numbers are counted apart for each such text, so
+    /// What stands around the counter on a day, such as "D-2026-{}". Numbers are counted apart for each such text, so
     /// they begin again when it changes. How many zeros the format has is no part of it.
     /// </summary>
-    public string Around(DateTimeOffset at, TimeZoneInfo zone)
+    public string Around(DateOnly day)
     {
-        var year = TimeZoneInfo.ConvertTime(at, zone).Year.ToString("0000", CultureInfo.InvariantCulture);
+        var year = day.Year.ToString("0000", CultureInfo.InvariantCulture);
         return $"{_before.Replace(Year, year, StringComparison.Ordinal)}{{}}{_after.Replace(Year, year, StringComparison.Ordinal)}";
     }
 

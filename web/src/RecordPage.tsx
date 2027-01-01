@@ -110,7 +110,8 @@ function Details({
   return (
     <>
       <Typography.Title>{record.title || part.label}</Typography.Title>
-      <Flex vertical gap="large" align="start">
+      {/* A text can have several lines. */}
+      <Flex vertical gap="large" align="start" style={{ whiteSpace: 'pre-wrap' }}>
         <Flex gap="small" wrap>
           {part.mayUpdate && record.mayUpdate && (
             <Button href={`${address}/${record.id}/change`}>{words.update}</Button>
@@ -123,8 +124,6 @@ function Details({
         </Flex>
         <Descriptions
           column={1}
-          // A text can have several lines.
-          style={{ whiteSpace: 'pre-wrap' }}
           items={part.fields.map((field) => ({
             key: field.name,
             label: field.label,

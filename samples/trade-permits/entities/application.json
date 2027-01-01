@@ -31,6 +31,7 @@
       "choices": [
         { "name": "submitted", "label": { "vi": "Đã nộp", "en": "Submitted" } },
         { "name": "proposed", "label": { "vi": "Chờ quyết định", "en": "Waiting for a decision" } },
+        { "name": "issued", "label": { "vi": "Đã cấp phép", "en": "Permit issued" } },
         { "name": "rejected", "label": { "vi": "Bị từ chối", "en": "Refused" } }
       ],
       "required": true,
@@ -49,6 +50,14 @@
       "name": "assessedBy",
       "label": { "vi": "Người xem xét", "en": "Assessed by" },
       "type": "person",
+      "workflowOnly": true
+    },
+    {
+      "name": "returnReason",
+      "label": { "vi": "Lý do trả lại", "en": "Reason for sending it back" },
+      "type": "text",
+      "multiline": true,
+      "maxLength": 1000,
       "workflowOnly": true
     },
     {

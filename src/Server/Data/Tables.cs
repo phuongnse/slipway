@@ -226,6 +226,7 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
     {
         FieldType.Text or FieldType.Choice or FieldType.AutoNumber => "text",
         FieldType.Integer => "bigint",
+        FieldType.Date => "date",
         FieldType.Reference or FieldType.Person => "uuid",
         _ => throw new InvalidOperationException($"No column can hold a field of type {type}."),
     };

@@ -1,0 +1,100 @@
+{
+  "label": { "vi": "Giấy phép", "en": "Permit" },
+  "shownBy": ["number"],
+  "sortedBy": ["number", "companyName", "programmeName", "validTo"],
+  "fields": [
+    {
+      "name": "number",
+      "label": { "vi": "Số giấy phép", "en": "Number" },
+      "type": "autoNumber",
+      "format": "GP-{year}-{0000}"
+    },
+    {
+      "name": "application",
+      "label": { "vi": "Đơn xin phép", "en": "Application" },
+      "type": "reference",
+      "to": "application",
+      "required": true,
+      "unique": true,
+      "workflowOnly": true
+    },
+    {
+      "name": "company",
+      "label": { "vi": "Doanh nghiệp", "en": "Company" },
+      "type": "reference",
+      "to": "company",
+      "required": true,
+      "workflowOnly": true
+    },
+    {
+      "name": "companyName",
+      "label": { "vi": "Tên doanh nghiệp khi cấp", "en": "Name of the company when issued" },
+      "type": "text",
+      "required": true,
+      "maxLength": 200,
+      "workflowOnly": true
+    },
+    {
+      "name": "programme",
+      "label": { "vi": "Chương trình", "en": "Programme" },
+      "type": "reference",
+      "to": "programme",
+      "required": true,
+      "workflowOnly": true
+    },
+    {
+      "name": "programmeName",
+      "label": { "vi": "Tên chương trình khi cấp", "en": "Name of the programme when issued" },
+      "type": "text",
+      "required": true,
+      "maxLength": 200,
+      "workflowOnly": true
+    },
+    {
+      "name": "validFrom",
+      "label": { "vi": "Hiệu lực từ ngày", "en": "Valid from" },
+      "type": "date",
+      "required": true,
+      "workflowOnly": true
+    },
+    {
+      "name": "validTo",
+      "label": { "vi": "Đến hết ngày", "en": "Valid to the end of" },
+      "type": "date",
+      "required": true,
+      "workflowOnly": true
+    }
+  ],
+  "rows": [
+    {
+      "name": "lines",
+      "label": { "vi": "Mặt hàng", "en": "Products" },
+      "required": true,
+      "fields": [
+        {
+          "name": "product",
+          "label": { "vi": "Mặt hàng", "en": "Product" },
+          "type": "reference",
+          "to": "product",
+          "required": true,
+          "unique": true
+        },
+        {
+          "name": "productName",
+          "label": { "vi": "Tên mặt hàng khi cấp", "en": "Name of the product when issued" },
+          "type": "text",
+          "required": true,
+          "maxLength": 200
+        },
+        {
+          "name": "quantity",
+          "label": { "vi": "Số lượng (kg)", "en": "Quantity (kg)" },
+          "type": "integer",
+          "required": true,
+          "min": 1,
+          "max": 1000000000
+        }
+      ]
+    }
+  ]
+}

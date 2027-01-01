@@ -29,7 +29,7 @@ internal static class Counter
         // The moment that the history gets too. The clock of the database is the same for all servers.
         await using var clock = new NpgsqlCommand("SELECT now()", connection);
         var now = new DateTimeOffset((DateTime)(await clock.ExecuteScalarAsync(cancel))!);
-        var around = field.Format!.Around(now, application.TimeZone);
+        var around = field.Format!.Around(application.DayOf(now));
         while (true)
         {
             await using var count = new NpgsqlCommand(

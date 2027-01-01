@@ -22,7 +22,8 @@ internal sealed class OpenPage : IAsyncDisposable
 
     public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB", int width = 1280)
     {
-        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, ViewportSize = new() { Width = width, Height = 720 } });
+        // Somewhere else than where the application is used, and behind UTC: a date that goes through a time there becomes another day.
+        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, TimezoneId = "America/Lima", ViewportSize = new() { Width = width, Height = 720 } });
         // The browser says by itself that it blocked a style, but not which one.
         await context.AddInitScriptAsync("document.addEventListener('securitypolicyviolation', blocked => console.error('Blocked by ' + blocked.effectiveDirective + ': ' + blocked.sample))");
         var page = await context.NewPageAsync();

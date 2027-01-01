@@ -9,11 +9,16 @@ internal enum TokenKind
     Text,
     Whole,
     Name,
+    Nothing,
     Or,
     And,
     Not,
     Same,
     Other,
+    Plus,
+    Minus,
+    Dot,
+    Comma,
     Open,
     Close,
 }
@@ -43,12 +48,15 @@ internal sealed class Tokenizer(string text)
         {
             '(' => Sign(TokenKind.Open, 1),
             ')' => Sign(TokenKind.Close, 1),
+            '+' => Sign(TokenKind.Plus, 1),
+            '-' => Sign(TokenKind.Minus, 1),
+            '.' => Sign(TokenKind.Dot, 1),
+            ',' => Sign(TokenKind.Comma, 1),
             '=' when second == '=' => Sign(TokenKind.Same, 2),
             '!' when second == '=' => Sign(TokenKind.Other, 2),
             '=' => throw new ExpressionException(_next, "Two things are compared with ==."),
             '!' => throw new ExpressionException(_next, "Write not, or != between two things."),
             '\'' => Text(),
-            '-' when char.IsAsciiDigit(second) => Whole(),
             var first when char.IsAsciiDigit(first) => Whole(),
             var first when char.IsAsciiLetter(first) => Name(),
             _ => throw new ExpressionException(_next, "No expression has this character outside of a text."),
@@ -67,14 +75,14 @@ internal sealed class Tokenizer(string text)
     private Token Name()
     {
         var name = Run(char.IsAsciiLetterOrDigit);
-        var kind = name switch { "or" => TokenKind.Or, "and" => TokenKind.And, "not" => TokenKind.Not, _ => TokenKind.Name };
+        var kind = name switch { "or" => TokenKind.Or, "and" => TokenKind.And, "not" => TokenKind.Not, "null" => TokenKind.Nothing, _ => TokenKind.Name };
         return new Token(kind, _next - name.Length, name.Length, name);
     }
 
     private Token Whole()
     {
         var digits = Run(char.IsAsciiDigit);
-        return long.TryParse(digits, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var whole)
+        return long.TryParse(digits, NumberStyles.None, CultureInfo.InvariantCulture, out var whole)
             ? new Token(TokenKind.Whole, _next - digits.Length, digits.Length, Whole: whole)
             : throw new ExpressionException(_next - digits.Length, "This number is too large.");
     }

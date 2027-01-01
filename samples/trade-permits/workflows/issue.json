@@ -1,0 +1,26 @@
+{
+  "label": { "vi": "Cấp phép", "en": "Issue the permit" },
+  "record": "application",
+  "requires": "status == 'proposed' and assessedBy != currentUser()",
+  "writes": { "status": "'issued'", "decidedBy": "currentUser()" },
+  "creates": [
+    {
+      "entity": "permit",
+      "values": {
+        "application": "currentRecord()",
+        "company": "company",
+        "companyName": "company.name",
+        "programme": "programme",
+        "programmeName": "programme.name",
+        "validFrom": "today()",
+        "validTo": "addDays(today(), programme.days - 1)"
+      },
+      "rows": {
+        "lines": {
+          "each": "lines",
+          "values": { "product": "product", "productName": "product.name", "quantity": "quantity" }
+        }
+      }
+    }
+  ]
+}

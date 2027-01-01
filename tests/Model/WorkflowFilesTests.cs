@@ -1,4 +1,5 @@
 using Slipway.Model;
+using Slipway.Model.Expressions;
 
 namespace Slipway.Tests.Model;
 
@@ -46,7 +47,7 @@ public sealed class WorkflowFilesTests : IDisposable
         var somebody = Guid.NewGuid();
         var submitted = new Dictionary<string, object?> { ["status"] = "submitted" };
         Assert.True(reject.Value.Requires.IsTrue(submitted, somebody));
-        Assert.Equal([("status", "rejected"), ("decidedBy", somebody)], reject.Value.Writes.Select(write => (write.Key, write.Value.ValueOf(submitted, somebody))));
+        Assert.Equal([("status", "rejected"), ("decidedBy", somebody)], reject.Value.Writes.Select(write => (write.Key, write.Value.ValueOf(new Situation(submitted, somebody)))));
 
         var permit = application.Entities["permit"];
         Assert.True(permit.UpdateWhen!.IsTrue(submitted, somebody));
@@ -89,7 +90,9 @@ public sealed class WorkflowFilesTests : IDisposable
         { Permit, Entity(Status, Reason, DecidedBy).Replace("\"updateWhen\": \"status ==", "\"updateWhen\": \"state ==", StringComparison.Ordinal), ProblemCode.Unknown, "/updateWhen" },
         { Permit, Entity(Status, Reason, DecidedBy, $$"""{ "name": "note", {{Label}}, "type": "text", "workflowOnly": true }"""), ProblemCode.Value, "/fields/4" },
         { Permit, Entity(Status, Reason, $$"""{ "name": "decidedBy", {{Label}}, "type": "person" }"""), ProblemCode.Value, "/fields/3" },
-        { Permit, Entity(Status.Replace(", \"default\": \"submitted\"", "", StringComparison.Ordinal), Reason, DecidedBy), ProblemCode.Value, "/fields/1" },
+        { Permit, Entity(Status.Replace("\"required\"", "\"unique\": true, \"required\"", StringComparison.Ordinal), Reason.Replace("\"text\", \"maxLength\": 100, \"multiline\": true", "\"integer\", \"min\": 1, \"max\": 2", StringComparison.Ordinal), DecidedBy), ProblemCode.Value, "/fields/1" },
+        { Permit, Entity(Status, Reason, DecidedBy, $$"""{ "name": "validTo", {{Label}}, "type": "date" }"""), ProblemCode.Value, "/fields/4" },
+        { Permit, With(Rows($$"""{ "name": "day", {{Label}}, "type": "date" }""")), ProblemCode.Value, "/rows/0/fields/0" },
         { Permit, Entity(Status.Replace("\"default\": \"submitted\"", "\"default\": \"new\"", StringComparison.Ordinal), Reason, DecidedBy), ProblemCode.Unknown, "/fields/1" },
         { Permit, Entity(Status.Replace("\"workflowOnly\": true, ", "", StringComparison.Ordinal), Reason, DecidedBy), ProblemCode.Value, "/fields/1" },
         { Permit, Entity(Status, Reason.Replace("\"workflowOnly\"", "\"default\": \"None\", \"workflowOnly\"", StringComparison.Ordinal), DecidedBy), ProblemCode.Unknown, "/fields/2/default" },
@@ -152,6 +155,103 @@ public sealed class WorkflowFilesTests : IDisposable
 
         Assert.Equal([(Permit, "/fields/2/type")], problems.Select(problem => (problem.File, problem.Place)));
     }
+
+    [Fact]
+    public void A_field_that_only_workflows_write_can_be_required_without_a_default_as_long_as_nobody_adds_records()
+    {
+        var files = new Dictionary<string, string>(_files) { [Permit] = Entity(Status.Replace(", \"default\": \"submitted\"", "", StringComparison.Ordinal), Reason, DecidedBy) };
+
+        Assert.Empty(Read(files).Problems);
+
+        files[Officer] = """{ "records": [{ "entity": "permit", "may": ["read", "create"] }], "workflows": ["reject"] }""";
+        Assert.Equal([(Permit, "/fields/1")], Read(files).Problems.Select(problem => (problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void A_workflow_says_which_record_it_creates_with_which_rows()
+    {
+        var (application, problems) = Read(Issuing(Values, Lines));
+
+        Assert.Empty(problems);
+        var made = Assert.Single(application!.Workflows["issue"].Creates);
+        Assert.Equal("card", made.Entity);
+        Assert.Equal(["paper", "holder", "until"], made.Values.Keys);
+        Assert.Equal([new Through("holder", "code")], made.Values["holder"].Named);
+        var (kind, (each, values)) = Assert.Single(made.Rows);
+        Assert.Equal(("items", "lines"), (kind, each));
+        Assert.Equal(["what"], values.Keys);
+    }
+
+    /// <summary>What a workflow gives the record that it creates and its rows, and the one problem that comes of it with its place.</summary>
+    public static TheoryData<string, string, ProblemCode, string> WrongCreations => new()
+    {
+        { """ "paper": "currentRecord()", "holder": "holder.code" """, Lines, ProblemCode.Missing, "/values" },
+        { $""" {Values}, "why": "'No'" """, Lines, ProblemCode.Unknown, "/values/why" },
+        { $""" {Values}, "number": "'1'" """, Lines, ProblemCode.Value, "/values/number" },
+        { Values.Replace("currentRecord()", "other", StringComparison.Ordinal), Lines, ProblemCode.Value, "/values/paper" },
+        { Values.Replace("holder.code", "holder.name", StringComparison.Ordinal), Lines, ProblemCode.Unknown, "/values/holder" },
+        { Values.Replace("holder.days - 1", "holder.days - 90000", StringComparison.Ordinal), Lines, ProblemCode.Value, "/values/until" },
+        { Values, """ "others": { "each": "lines", "values": { "what": "what" } }, """ + Lines, ProblemCode.Unknown, "/rows/others" },
+        { Values, Lines.Replace("\"each\": \"lines\"", "\"each\": \"rows\"", StringComparison.Ordinal), ProblemCode.Unknown, "/rows/items/each" },
+        { Values, Lines.Replace("\"each\": \"lines\"", "\"each\": \"notes\"", StringComparison.Ordinal), ProblemCode.Value, "/rows/items/each" },
+        { Values, """ "items": { "each": "lines", "values": { } } """, ProblemCode.Missing, "/rows/items/values" },
+        { Values, """ "items": { "each": "lines", "values": { "what": "'The same'" } } """, ProblemCode.Value, "/rows/items/values/what" },
+        { Values, """ "items": { "each": "lines", "values": { "what": "code" } } """, ProblemCode.Unknown, "/rows/items/values/what" },
+    };
+
+    [Theory]
+    [MemberData(nameof(WrongCreations))]
+    public void A_record_that_a_workflow_could_not_create_is_told_at_the_start(string values, string rows, ProblemCode code, string place)
+    {
+        var (_, problems) = Read(Issuing(values, rows));
+
+        Assert.Equal([(code, "workflows/issue.json", $"/creates/0{place}")], problems.Select(problem => (problem.Code, problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void Rows_that_a_created_record_has_to_have_are_missed_when_nothing_makes_them()
+    {
+        var files = Issuing(Values, Lines);
+        files["workflows/issue.json"] = files["workflows/issue.json"].Replace("\"rows\"", "\"row\"", StringComparison.Ordinal);
+
+        Assert.Equal(
+            [(ProblemCode.Missing, "/creates/0"), (ProblemCode.Unknown, "/creates/0/row")],
+            Read(files).Problems.Select(problem => (problem.Code, problem.Place)));
+    }
+
+    [Fact]
+    public void A_mistake_in_an_entity_is_not_told_again_for_what_is_created_from_it()
+    {
+        foreach (var (entity, name) in new[] { ("company", "days"), ("paper", "holder"), ("card", "until") })
+        {
+            var files = Issuing(Values, Lines);
+            var file = $"entities/{entity}.json";
+            files[file] = files[file].Replace($"\"name\": \"{name}\", ", $"\"name\": \"{name}\", \"colour\": \"red\", ", StringComparison.Ordinal);
+
+            Assert.Equal([file], Read(files).Problems.Select(problem => problem.File));
+        }
+    }
+
+    private const string Values = """ "paper": "currentRecord()", "holder": "holder.code", "until": "addDays(today(), holder.days - 1)" """;
+    private const string Lines = """ "items": { "each": "lines", "values": { "what": "what" } } """;
+
+    /// <summary>A paper of a company with lines, and a workflow that creates a card from it with these values and rows.</summary>
+    private static Dictionary<string, string> Issuing(string values, string rows) => new()
+    {
+        ["application.json"] = _files["application.json"],
+        ["entities/company.json"] = $$"""{ {{Label}}, "shownBy": ["code"], "fields": [{{Code}}, { "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 90, "required": true }] }""",
+        ["entities/paper.json"] = $$"""
+            { {{Label}}, "shownBy": ["code"], "fields": [{{Code}}, { "name": "holder", {{Label}}, "type": "reference", "to": "company", "required": true }, { "name": "other", {{Label}}, "type": "reference", "to": "paper", "required": true }],
+              "rows": [{ "name": "lines", {{Label}}, "required": true, "fields": [{ "name": "what", {{Label}}, "type": "text", "required": true, "unique": true, "maxLength": 9 }] },
+                { "name": "notes", {{Label}}, "fields": [{ "name": "what", {{Label}}, "type": "text", "required": true, "unique": true, "maxLength": 9 }] }] }
+            """,
+        ["entities/card.json"] = $$"""
+            { {{Label}}, "fields": [{ "name": "number", {{Label}}, "type": "autoNumber", "format": "{0}" }, { "name": "paper", {{Label}}, "type": "reference", "to": "paper", "required": true, "unique": true, "workflowOnly": true },
+              { "name": "holder", {{Label}}, "type": "text", "required": true, "maxLength": 9 }, { "name": "until", {{Label}}, "type": "date", "required": true, "workflowOnly": true }],
+              "rows": [{ "name": "items", {{Label}}, "required": true, "fields": [{ "name": "what", {{Label}}, "type": "text", "required": true, "unique": true, "maxLength": 9 }] }] }
+            """,
+        ["workflows/issue.json"] = $$"""{ {{Label}}, "record": "paper", "requires": "code != 'A'", "creates": [{ "entity": "card", "values": { {{values}} }, "rows": { {{rows}} } }] }""",
+    };
 
     private const string Code = $$"""{ "name": "code", {{Label}}, "type": "text", "required": true, "unique": true, "maxLength": 9 }""";
     private const string Ask = """{ "field": "reason", "required": true }""";

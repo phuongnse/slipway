@@ -17,11 +17,27 @@ public sealed class ExpressionTests
         Of("story", FieldType.Text) with { Multiline = true, MaxLength = 20 },
         Of("days", FieldType.Integer) with { Min = -10, Max = 90 },
         Of("weeks", FieldType.Integer) with { Required = true, Min = 1, Max = 9 },
+        Of("years", FieldType.Integer) with { Required = true, Min = 0, Max = 9 },
         Of("company", FieldType.Reference) with { To = "company" },
         Of("holder", FieldType.Reference) with { To = "company" },
         Of("product", FieldType.Reference) with { To = "product" },
         Of("assessedBy", FieldType.Person),
+        Of("programme", FieldType.Reference) with { Required = true, To = "programme" },
+        Of("validFrom", FieldType.Date) with { Required = true },
+        Of("validTo", FieldType.Date),
     ];
+
+    private static readonly Field[] _programme =
+    [
+        Of("name", FieldType.Text) with { Required = true, MaxLength = 20 },
+        Of("story", FieldType.Text) with { Required = true, MaxLength = 20, Multiline = true },
+        Of("days", FieldType.Integer) with { Required = true, Min = 1, Max = 3650 },
+        Of("ends", FieldType.Date),
+        Of("product", FieldType.Reference) with { Required = true, To = "product" },
+    ];
+
+    /// <summary>A workflow runs on a record of "application", and only the programmes are known beside that.</summary>
+    private static readonly Names _names = new(_fields, "application", entity => entity == "programme" ? _programme : []);
 
     /// <summary>A record that is submitted, with "It's" as its note, 7 days, no weeks, and me as the one who assessed it.</summary>
     private static readonly Dictionary<string, object?> _values = new()
@@ -33,7 +49,17 @@ public sealed class ExpressionTests
         ["story"] = null,
         ["days"] = 7L,
         ["weeks"] = null,
+        ["years"] = 7L,
         ["assessedBy"] = _me,
+        ["validFrom"] = new DateOnly(2027, 1, 1),
+        ["validTo"] = null,
+    };
+
+    private static readonly Situation _now = new(_values, _me)
+    {
+        Record = Guid.NewGuid(),
+        Today = new DateOnly(2027, 1, 1),
+        Others = new Dictionary<Through, object?> { [new("programme", "days")] = 90L, [new("programme", "name")] = "Rice" },
     };
 
     [Theory]
@@ -58,6 +84,13 @@ public sealed class ExpressionTests
     [InlineData("not (days == 7 or days == 1)", false)]
     [InlineData("not not days == 7", true)]
     [InlineData("(days == 7) != (days == 1)", true)]
+    [InlineData("result == null and note != null", true)]
+    [InlineData("null == note", false)]
+    // First + and -, one after the other, then ==.
+    [InlineData("years - 2 - 1 == 4", true)]
+    [InlineData("years-1==6", true)]
+    [InlineData("years + -1 == 10 - (2 + 2)", true)]
+    [InlineData("validFrom != validTo", true)]
     public void A_condition_is_answered_from_the_record_and_who_asks(string text, bool expected) =>
         Assert.Equal(expected, Expression.Condition(text, _fields).IsTrue(_values, _me));
 
@@ -89,8 +122,14 @@ public sealed class ExpressionTests
     [InlineData("days == 99999999999999999999", 8)]
     [InlineData("days == 7.5", 9)]
     [InlineData("days > 7", 5)]
-    [InlineData("assessedBy == currentUser(7)", 26)]
-    [InlineData("programme.days == 7", 9)]
+    [InlineData("assessedBy == currentUser(7 7)", 28)]
+    [InlineData("assessedBy == currentUser(7,)", 28)]
+    [InlineData("assessedBy == currentUser(", 26)]
+    [InlineData("programme. == 7", 11)]
+    [InlineData("programme.holder.name == 'A'", 16)]
+    [InlineData("days == 7 +", 11)]
+    [InlineData("days == +7", 8)]
+    [InlineData("days == -days", 9)]
     [InlineData("café == 7", 3)]
     public void What_is_no_expression_is_told_at_the_character_where_it_stops_being_one(string text, int at) =>
         Assert.Equal((at, ProblemCode.Value), Refused(() => Expression.Condition(text, _fields)));
@@ -101,13 +140,26 @@ public sealed class ExpressionTests
     [InlineData("status == submitted", 10, ProblemCode.Unknown)]
     [InlineData("status == 'submited'", 10, ProblemCode.Unknown)]
     [InlineData("'submited' != status", 0, ProblemCode.Unknown)]
-    [InlineData("assessedBy == today()", 14, ProblemCode.Unknown)]
+    [InlineData("assessedBy == yesterday()", 14, ProblemCode.Unknown)]
+    [InlineData("assessedBy == currentUser(7)", 14, ProblemCode.Value)]
+    // Only what a workflow writes can name these.
+    [InlineData("programme.days == 7", 0, ProblemCode.Value)]
+    [InlineData("validTo == today()", 11, ProblemCode.Value)]
+    [InlineData("validTo == addDays(validFrom, 7)", 11, ProblemCode.Value)]
+    [InlineData("programme == currentRecord()", 13, ProblemCode.Value)]
+    // Nobody can count with these.
+    [InlineData("note + 1 == 7", 0, ProblemCode.Value)]
+    [InlineData("weeks - days == 7", 8, ProblemCode.Value)]
+    [InlineData("weeks + null == 7", 8, ProblemCode.Value)]
+    [InlineData("weeks + 9007199254740991 == 7", 6, ProblemCode.Value)]
     // These are never the same, whatever the record has.
     [InlineData("days == '7'", 5, ProblemCode.Value)]
     [InlineData("status == note", 7, ProblemCode.Value)]
     [InlineData("status == direction", 7, ProblemCode.Value)]
     [InlineData("company == product", 8, ProblemCode.Value)]
     [InlineData("company == currentUser()", 8, ProblemCode.Value)]
+    [InlineData("validFrom == '2027-01-01'", 10, ProblemCode.Value)]
+    [InlineData("status == null", 7, ProblemCode.Value)]
     // And these are no conditions.
     [InlineData("status", 0, ProblemCode.Value)]
     [InlineData("'submitted'", 0, ProblemCode.Value)]
@@ -124,11 +176,37 @@ public sealed class ExpressionTests
     [InlineData("story", "note", "It's")]
     [InlineData("days", "-10", -10L)]
     [InlineData("days", "weeks", null)]
+    [InlineData("note", "null", null)]
+    [InlineData("result", "null", null)]
+    [InlineData("assessedBy", "null", null)]
+    [InlineData("note", "programme.name", "Rice")]
+    [InlineData("story", "programme.name", "Rice")]
+    [InlineData("days", "years + 81", 88L)]
     public void A_value_is_what_the_expression_or_the_record_has(string to, string text, object? expected) =>
-        Assert.Equal(expected, Expression.Value(text, _fields, Field(to)).ValueOf(_values, _me));
+        Assert.Equal(expected, Expression.Value(text, _names, Field(to)).ValueOf(_now));
 
     [Fact]
-    public void A_value_can_be_who_runs_it() => Assert.Equal(_me, Expression.Value("currentUser()", _fields, Field("assessedBy")).ValueOf(_values, _me));
+    public void A_value_can_be_who_runs_it_and_the_record_that_it_runs_on()
+    {
+        Assert.Equal(_me, Expression.Value("currentUser()", _names, Field("assessedBy")).ValueOf(_now));
+        Assert.Equal(_now.Record, Expression.Value("currentRecord()", _names, Field("company") with { To = "application" }).ValueOf(_now));
+    }
+
+    [Theory]
+    [InlineData("today()", "2027-01-01")]
+    [InlineData("validFrom", "2027-01-01")]
+    // The first day counts: 90 days from the first of January are over with the last of March.
+    [InlineData("addDays(today(), programme.days - 1)", "2027-03-31")]
+    [InlineData("addDays(addDays(validFrom, 365), -36500)", "1928-01-26")]
+    public void A_date_is_a_day_or_so_many_days_from_one(string text, string expected) =>
+        Assert.Equal(DateOnly.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), Expression.Value(text, _names, Field("validTo")).ValueOf(_now));
+
+    [Fact]
+    public void An_expression_says_what_it_names_of_other_records()
+    {
+        Assert.Equal([new("programme", "days")], Expression.Value("addDays(today(), programme.days - 1 + programme.days)", _names, Field("validTo")).Named);
+        Assert.Empty(Expression.Value("programme", _names, Field("programme")).Named);
+    }
 
     [Theory]
     [InlineData("status", "'issued'", ProblemCode.Unknown)]
@@ -148,15 +226,35 @@ public sealed class ExpressionTests
     [InlineData("company", "product", ProblemCode.Value)]
     [InlineData("company", "currentUser()", ProblemCode.Value)]
     [InlineData("assessedBy", "company", ProblemCode.Value)]
+    [InlineData("code", "null", ProblemCode.Value)]
+    [InlineData("code", "programme.name", ProblemCode.Value)] // It can be longer.
+    [InlineData("note", "programme.story", ProblemCode.Value)]
+    [InlineData("note", "programme.title", ProblemCode.Unknown)]
+    [InlineData("note", "status.name", ProblemCode.Value)]
+    [InlineData("note", "program.name", ProblemCode.Unknown)]
+    [InlineData("days", "programme.days", ProblemCode.Value)]
+    [InlineData("days", "weeks + 82", ProblemCode.Value)]
+    [InlineData("days", "1 - weeks - 3", ProblemCode.Value)]
+    [InlineData("company", "programme.product", ProblemCode.Value)]
+    [InlineData("company", "currentRecord()", ProblemCode.Value)]
+    [InlineData("validTo", "7", ProblemCode.Value)]
+    [InlineData("validFrom", "validTo", ProblemCode.Value)]
+    [InlineData("validFrom", "programme.ends", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(today())", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(7, today())", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(validTo, 7)", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(today(), days)", ProblemCode.Value)] // They can be empty.
+    [InlineData("validTo", "addDays(today(), 36501)", ProblemCode.Value)]
+    [InlineData("validTo", "today(1)", ProblemCode.Value)]
     public void A_value_that_might_not_fit_its_field_is_refused(string to, string text, ProblemCode code) =>
-        Assert.Equal(code, Refused(() => Expression.Value(text, _fields, Field(to))).Code);
+        Assert.Equal(code, Refused(() => Expression.Value(text, _names, Field(to))).Code);
 
     [Fact]
     public void A_reference_takes_one_to_the_same_entity()
     {
         var company = Guid.NewGuid();
 
-        Assert.Equal(company, Expression.Value("holder", _fields, Field("company")).ValueOf(new Dictionary<string, object?> { ["holder"] = company }, _me));
+        Assert.Equal(company, Expression.Value("holder", _names, Field("company")).ValueOf(new Situation(new Dictionary<string, object?> { ["holder"] = company }, _me)));
     }
 
     [Theory]
@@ -165,6 +263,7 @@ public sealed class ExpressionTests
     [InlineData("not ", "", 32, true)]
     [InlineData("not ", "", 33, false)]
     [InlineData("(", "", 1000, false)]
+    [InlineData("today(", "", 1000, false)]
     public void Parentheses_and_not_stand_in_each_other_only_so_deep(string opens, string closes, int times, bool allowed)
     {
         var text = $"{Times(opens, times)}days == 7{Times(closes, times)}";
@@ -189,25 +288,34 @@ public sealed class ExpressionTests
         string[] parts =
         [
             "status", "result", "note", "days", "assessedBy", "company", "nobody", "currentUser()", "currentUser", "'submitted'", "'x'", "''", "'", "7", "-7", "-", ".",
-            "==", "!=", "=", "!", "and", "or", "not", "(", ")", " ", "\n", "\t", "é", "\u0000", "99999999999999999999",
+            "programme", "validFrom", "today()", "addDays(", ",", "+", "null", "==", "!=", "=", "!", "and", "or", "not", "(", ")", " ", "\n", "\t", "é", "\u0000", "99999999999999999999",
         ];
         var random = new Random(2027);
-        var answered = 0;
+        var (answered, given) = (0, 0);
+        var known = _values.Append(new("company", null)).Append(new("programme", Guid.NewGuid())).ToDictionary();
         foreach (var _ in Enumerable.Range(0, 20_000))
         {
             var text = string.Join(random.Next(4) == 0 ? "" : " ", random.GetItems(parts, random.Next(1, 9)));
-            try
+            answered += Is(() => Expression.Condition(text, _fields).IsTrue(known, _me));
+            given += Is(() => Expression.Value(text, _names, Field("validTo")).ValueOf(_now with { Values = known }));
+
+            int Is(Action right)
             {
-                Expression.Condition(text, _fields).IsTrue(_values.Append(new("company", null)).ToDictionary(), _me);
-                answered++;
-            }
-            catch (ExpressionException problem)
-            {
-                Assert.InRange(problem.At, 0, text.Length);
+                try
+                {
+                    right();
+                    return 1;
+                }
+                catch (ExpressionException problem)
+                {
+                    Assert.InRange(problem.At, 0, text.Length);
+                    return 0;
+                }
             }
         }
 
         Assert.NotEqual(0, answered);
+        Assert.NotEqual(0, given);
     }
 
     private static string Times(string text, int times) => string.Concat(Enumerable.Repeat(text, times));

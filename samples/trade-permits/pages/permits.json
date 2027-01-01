@@ -1,0 +1,11 @@
+{
+  "label": { "vi": "Giấy phép", "en": "Permits" },
+  "content": [
+    {
+      "show": "table",
+      "of": "permit",
+      "opens": "permit",
+      "fields": ["number", "companyName", "programmeName", "validFrom", "validTo"]
+    }
+  ]
+}

@@ -80,11 +80,10 @@ function What({
   value: ShownHistory
 }) {
   const words = useWords()
+  const title = (entry.workflow && workflows[entry.workflow]) ?? (entry.added && words.recordAdded)
   return (
-    // A text can have several lines.
-    <Flex vertical style={{ whiteSpace: 'pre-wrap' }}>
-      {entry.added && <strong>{words.recordAdded}</strong>}
-      {entry.workflow && workflows[entry.workflow] && <strong>{workflows[entry.workflow]}</strong>}
+    <Flex vertical>
+      {title && <strong>{title}</strong>}
       {part.fields.map((field) => {
         const change = entry.fields[field.name]
         return (

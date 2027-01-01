@@ -194,6 +194,7 @@ export function RecordForm({
     setNotes(said)
     setKnown(latest)
     setTexts((before) => ({ ...before, ...namesIn(latest) }))
+    return latest
   }
 
   /** What is wrong, at each place in the order in which people see them. */
@@ -237,7 +238,11 @@ export function RecordForm({
       // Whoever runs a workflow has to look at the record again first, and that is not in this form.
       if (why.reason === 'changed' && known && !workflow) {
         try {
-          await takeOver(known.id, entered)
+          const latest = await takeOver(known.id, entered)
+          if (!latest.mayUpdate) {
+            // What they saved also ended that it can be changed, so there is no use in saving again.
+            why = { ...why, reason: 'notNow' }
+          }
         } catch (also) {
           why = failed(also)
         }

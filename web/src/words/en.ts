@@ -81,6 +81,7 @@ export const en: Words = {
     unknown: () => 'This is no longer asked for. Load the page again.',
     missing: ({ type }) => (type === 'choice' || type === 'reference' ? 'Choose one.' : 'Enter something here.'),
     notText: () => 'This has characters that cannot be kept.',
+    tooManyLines: () => 'Write this on one line.',
     tooLong: ({ maxLength }) => `Enter at most ${maxLength} characters.`,
     notInteger: () => 'Enter a whole number, such as 90.',
     outOfRange: ({ min, max }) => `Enter a number from ${min} to ${max}.`,

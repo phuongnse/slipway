@@ -30,7 +30,7 @@ public static partial class ApplicationFolder
     private static readonly (string Name, FieldType Type)[] _types =
     [
         ("text", FieldType.Text), ("integer", FieldType.Integer), ("choice", FieldType.Choice), ("reference", FieldType.Reference), ("autoNumber", FieldType.AutoNumber),
-        ("person", FieldType.Person),
+        ("person", FieldType.Person), ("date", FieldType.Date),
     ];
 
     // Strict, or a letter that is broken would be replaced without a word.
@@ -64,8 +64,8 @@ public static partial class ApplicationFolder
         private HashSet<string> _pages = [];
         private HashSet<string> _workflows = [];
 
-        // The fields of each entity whose file is right. What names one of another would have a second problem for the same mistake.
-        private Dictionary<string, IReadOnlyList<Field>> _fields = [];
+        // Each entity whose file is right. What names a field of another would have a second problem for the same mistake.
+        private Dictionary<string, Entity> _sound = [];
 
         // Each field that a "sortedBy" names, and where it does.
         private readonly List<(JsonPlace Place, Model.Field Field)> _sorted = [];
@@ -91,7 +91,7 @@ public static partial class ApplicationFolder
             _pages = NamesIn("pages/");
             _workflows = NamesIn("workflows/");
             var entities = Files("entities/", Entity);
-            _fields = entities.Where(entity => !Problems.Any(problem => problem.File == $"entities/{entity.Key}.json")).ToDictionary(entity => entity.Key, entity => entity.Value.Fields);
+            _sound = entities.Where(entity => !Problems.Any(problem => problem.File == $"entities/{entity.Key}.json")).ToDictionary();
             var application = new Application(
                 name, _languages, timeZone, entities, Files("workflows/", Workflow), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
@@ -114,6 +114,7 @@ public static partial class ApplicationFolder
                 FindSlowOrders(application);
                 FindWrongPlacesOfWorkflows(application);
                 FindFieldsWithoutWorkflow(application);
+                FindRecordsNobodyCanAdd(application);
             }
 
             return application;
@@ -238,13 +239,28 @@ public static partial class ApplicationFolder
 
         private void FindFieldsWithoutWorkflow(Application application)
         {
-            var given = application.Workflows.Values.SelectMany(workflow => workflow.Asks.Select(ask => ask.Field).Concat(workflow.Writes.Keys).Select(field => (workflow.Record, field))).ToHashSet();
+            var given = application.Workflows.Values.SelectMany(workflow => workflow.Asks.Select(ask => ask.Field).Concat(workflow.Writes.Keys).Select(field => (workflow.Record, field))
+                .Concat(workflow.Creates.SelectMany(made => made.Values.Keys.Select(field => (made.Entity, field))))).ToHashSet();
             foreach (var (name, entity) in application.Entities)
             {
                 foreach (var (index, field) in entity.Fields.Index().Where(field => field.Item.WorkflowOnly && !given.Contains((name, field.Item.Name))))
                 {
                     Problems.Add(new Problem(ProblemCode.Value, $"entities/{name}.json", $"/fields/{index}",
                         $"Only workflows give \"{field.Name}\" a value, and there is none that asks for it or writes it."));
+                }
+            }
+        }
+
+        /// <summary>A workflow that creates a record gives all that it has to have. Somebody who adds one could not.</summary>
+        private void FindRecordsNobodyCanAdd(Application application)
+        {
+            foreach (var (name, entity) in application.Entities)
+            {
+                var adding = application.Roles.Keys.Where(role => application.May([role], RecordAction.Create, name)).ToList();
+                foreach (var (index, field) in entity.Fields.Index().Where(field => adding.Count > 0 && field.Item is { WorkflowOnly: true, Required: true, Default: null }))
+                {
+                    Problems.Add(new Problem(ProblemCode.Value, $"entities/{name}.json", $"/fields/{index}",
+                        $"The role \"{adding[0]}\" may create these records and could not: \"{field.Name}\" has to have a value, and only workflows give one. Let it begin with a \"default\", which a choice can have, leave out \"required\", or let only workflows create them."));
                 }
             }
         }
@@ -441,13 +457,14 @@ public static partial class ApplicationFolder
                 place.Say(ProblemCode.Unknown, $"The \"default\" here is \"{begins}\", which is none of the choices.");
             }
 
-            if (ofRows && (field.WorkflowOnly || field.Type == FieldType.Person))
+            if (field is { Unique: true, Default: not null })
             {
-                place.Say(ProblemCode.Value, "Only workflows would write this, and none writes rows.");
+                place.Say(ProblemCode.Value, "Every new record begins with the \"default\", so this cannot be \"unique\" too.");
             }
-            else if (field.WorkflowOnly && field is { Required: true, Default: null })
+
+            if (ofRows && (field.WorkflowOnly || field.Type is FieldType.Person or FieldType.Date))
             {
-                place.Say(ProblemCode.Value, "Nobody could add a record: this has to have a value, and only workflows give one. Let it begin with a \"default\", which a choice can have, or leave out \"required\".");
+                place.Say(ProblemCode.Value, "Rows have only what people could enter. Only a record itself has persons, dates and what only workflows write.");
             }
             else if (!field.WorkflowOnly && field.Default is not null)
             {
@@ -456,6 +473,10 @@ public static partial class ApplicationFolder
             else if (field is { Type: FieldType.Person, WorkflowOnly: false })
             {
                 place.Say(ProblemCode.Value, "Nobody enters a person. Say \"workflowOnly\": true here, and let a workflow write currentUser().");
+            }
+            else if (field is { Type: FieldType.Date, WorkflowOnly: false })
+            {
+                place.Say(ProblemCode.Value, "Nobody can enter a date yet. Say \"workflowOnly\": true here, and let a workflow write one, such as today().");
             }
         }
 
@@ -547,7 +568,7 @@ public static partial class ApplicationFolder
                 place.Say(ProblemCode.Value, "A table that opens a page has no \"actions\". Those of that page count.");
             }
 
-            var all = _fields.GetValueOrDefault(of);
+            var all = _sound.GetValueOrDefault(of)?.Fields;
             var fields = part.Optional("fields", fields => fields.Set(field => FieldOf(field, all)), [.. (all ?? []).Select(field => field.Name)]);
             return new Table(of, actions, opens, fields);
         });
@@ -556,21 +577,109 @@ public static partial class ApplicationFolder
         {
             var label = workflow.Required("label", Label, _noLabel);
             var record = workflow.Required("record", EntityOf, "");
-            var fields = _fields.GetValueOrDefault(record);
+            var from = _sound.GetValueOrDefault(record);
+            var fields = from?.Fields;
             var requires = workflow.Required("requires", condition => Condition(condition, fields), null);
             var given = new HashSet<string>();
             var asks = workflow.Optional("asks", asks => asks.List(ask => ask.Object(one => new Ask(
                 one.Required("field", field => Asked(field, fields, given), ""),
                 one.Optional("required", required => required.YesOrNo(), false)))), []);
-            var writes = workflow.Optional("writes", writes => writes.Map((name, value) => Written(name, value, fields, given)), new Dictionary<string, Expression?>());
-            if (asks.Count == 0 && writes.Count == 0)
+            var writes = workflow.Optional("writes", writes => writes.Map((name, value) => Written(name, value, fields, record, given)), new Dictionary<string, Expression?>());
+            var creates = workflow.Optional("creates", creates => creates.List(one => Creation(one, record, from)), []);
+            if (asks.Count == 0 && writes.Count == 0 && creates.Count == 0)
             {
-                file.Say(ProblemCode.Missing, "This workflow does nothing. Say what it \"asks\" for, what it \"writes\", or both.");
+                file.Say(ProblemCode.Missing, "This workflow does nothing. Say what it \"asks\" for, what it \"writes\" and what it \"creates\", or some of these.");
             }
 
             // Nobody gets to see it when something is missing in it.
-            return new Workflow(label, record, requires!, asks, writes.ToDictionary(write => write.Key, write => write.Value!));
+            return new Workflow(label, record, requires!, asks, Right(writes), creates);
         });
+
+        private static Dictionary<string, Expression> Right(IReadOnlyDictionary<string, Expression?> read) => read.ToDictionary(one => one.Key, one => one.Value!);
+
+        /// <param name="record">The entity of the record that the workflow runs on.</param>
+        /// <param name="from">The same, or null when nothing is known of it.</param>
+        private Creation Creation(JsonPlace place, string record, Entity? from) => place.Object(creation =>
+        {
+            var entity = creation.Required("entity", EntityOf, "");
+            var made = _sound.GetValueOrDefault(entity);
+            var values = creation.Required("values", values => Given(values, made?.Fields, from?.Fields, record, value =>
+                value.IsCurrentRecord ? null : "Another record could have the same. Only currentRecord() is another one each time."), new Dictionary<string, Expression?>());
+            var rows = creation.Optional("rows", rows => rows.Map((name, kind) => RowsFrom(name, kind, made, record, from)), new Dictionary<string, RowsFrom>());
+            foreach (var kind in (made?.Rows ?? []).Where(kind => kind.Required && !rows.ContainsKey(kind.Name)))
+            {
+                place.Say(ProblemCode.Missing, $"A record of \"{entity}\" has to have \"{kind.Name}\", and nothing here says from which \"rows\" they are made.");
+            }
+
+            return new Creation(entity, Right(values), rows);
+        });
+
+        private RowsFrom RowsFrom(string name, JsonPlace place, Entity? made, string record, Entity? from) => place.Object(rows =>
+        {
+            var kind = made?.Rows.FirstOrDefault(kind => kind.Name == name);
+            if (made is not null && kind is null)
+            {
+                place.Say(ProblemCode.Unknown, $"The record that is created has no rows \"{name}\".");
+            }
+
+            var each = rows.Required("each", each =>
+            {
+                var of = each.Text();
+                var there = from?.Rows.FirstOrDefault(kind => kind.Name == of);
+                if (of.Length > 0 && from is not null && there is null)
+                {
+                    each.Say(ProblemCode.Unknown, $"The record that this workflow runs on has no rows \"{of}\".");
+                }
+                else if (kind is { Required: true } && there is { Required: false })
+                {
+                    each.Say(ProblemCode.Value, $"There have to be \"{name}\", and a record can be without \"{of}\".");
+                }
+
+                return of;
+            }, "");
+            var fields = from?.Rows.FirstOrDefault(kind => kind.Name == each)?.Fields;
+            return new RowsFrom(each, Right(rows.Required("values", values => Given(values, kind?.Fields, fields, record, value =>
+                fields!.Any(field => field.Name == value.Field && field.Unique) ? null : "Two rows could have the same. Only a field that is unique in the rows they are made from is another one each time."), new Dictionary<string, Expression?>())));
+        });
+
+        /// <summary>Reads what something has that a workflow creates.</summary>
+        /// <param name="to">The fields that it has, or null when nothing is known of them.</param>
+        /// <param name="from">The fields that the values can name, or null as well.</param>
+        /// <param name="again">Says why a value for a unique field could be there already, or nothing when it could not.</param>
+        private IReadOnlyDictionary<string, Expression?> Given(
+            JsonPlace place, IReadOnlyList<Field>? to, IReadOnlyList<Field>? from, string record, Func<Expression, string?> again)
+        {
+            var given = place.Map((name, value) =>
+            {
+                var text = value.Text();
+                switch (to?.FirstOrDefault(field => field.Name == name))
+                {
+                    case null when to is not null:
+                        value.Say(ProblemCode.Unknown, $"There is no field \"{name}\" in what is created.");
+                        return null;
+                    case { Type: FieldType.AutoNumber }:
+                        value.Say(ProblemCode.Value, $"Slipway gives \"{name}\" itself.");
+                        return null;
+                    case { } field when from is not null:
+                        var read = Value(value, text, from, record, field);
+                        if (field.Unique && read is not null && again(read) is { } why)
+                        {
+                            value.Say(ProblemCode.Value, $"\"{name}\" is unique. {why}");
+                        }
+
+                        return read;
+                    default:
+                        return null;
+                }
+            });
+            var missing = (to ?? []).Where(field => field is { Required: true, Default: null } && !given.ContainsKey(field.Name)).Select(field => $"\"{field.Name}\"").ToList();
+            if (missing.Count > 0)
+            {
+                place.Say(ProblemCode.Missing, $"What is created has to have a value for {string.Join(", ", missing)}.");
+            }
+
+            return given;
+        }
 
         private static string Asked(JsonPlace place, IReadOnlyList<Field>? fields, HashSet<string> given)
         {
@@ -583,6 +692,9 @@ public static partial class ApplicationFolder
                 case { Type: FieldType.Person }:
                     place.Say(ProblemCode.Value, $"Nobody enters a person. Let the workflow write currentUser() in \"{name}\".");
                     break;
+                case { Type: FieldType.Date }:
+                    place.Say(ProblemCode.Value, $"Nobody can enter a date yet. Let the workflow write one in \"{name}\", such as today().");
+                    break;
                 case not null when !given.Add(name):
                     place.Say(ProblemCode.Twice, $"This workflow asks for \"{name}\" already.");
                     break;
@@ -591,7 +703,7 @@ public static partial class ApplicationFolder
             return name;
         }
 
-        private static Expression? Written(string name, JsonPlace place, IReadOnlyList<Field>? fields, HashSet<string> given)
+        private Expression? Written(string name, JsonPlace place, IReadOnlyList<Field>? fields, string record, HashSet<string> given)
         {
             var text = place.Text();
             if (fields is null)
@@ -614,9 +726,15 @@ public static partial class ApplicationFolder
                     place.Say(ProblemCode.Twice, $"This workflow asks for \"{name}\" already, and cannot write something else there.");
                     return null;
                 case var field:
-                    return Expression(place, text, () => Expressions.Expression.Value(text, fields, field));
+                    return Value(place, text, fields, record, field);
             }
         }
+
+        /// <param name="fields">Those that it can name.</param>
+        /// <param name="record">The entity of the record that the workflow runs on.</param>
+        /// <param name="to">The field that gets it.</param>
+        private Expression? Value(JsonPlace place, string text, IReadOnlyList<Field> fields, string record, Field to) =>
+            Expression(place, text, () => Expressions.Expression.Value(text, new Names(fields, record, entity => _sound.GetValueOrDefault(entity)?.Fields), to));
 
         /// <param name="fields">Those that it can name, or null when they are not known, and nothing can be said about it.</param>
         private static Expression? Condition(JsonPlace place, IReadOnlyList<Field>? fields)
@@ -639,6 +757,10 @@ public static partial class ApplicationFolder
             catch (ExpressionException problem)
             {
                 place.Say(problem.Code, $"{problem.Message} That is at character {problem.At + 1}.");
+                return null;
+            }
+            catch (UnknownEntityException)
+            {
                 return null;
             }
         }

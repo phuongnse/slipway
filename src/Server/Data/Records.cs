@@ -202,32 +202,43 @@ public sealed class Records
         var made = new RecordVersion(Guid.CreateVersion7(), 1);
         var (_, fields, _, _, kinds, _) = Allowed(person, RecordAction.Create, entity);
         var (values, rows) = await CheckedAsync(entity, made.Id, [.. fields.Where(field => field.IsEntered)], kinds, entered, cancel);
-        foreach (var field in fields.Where(field => field.Default is not null))
-        {
-            values[field.Name] = field.Default;
-        }
-
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
+        await using var batch = new NpgsqlBatch(connection);
+        await AddRecordAsync(batch, person, entity, made, values, rows, null, cancel);
+        await WriteAsync(batch, entity, values.Keys, cancel);
+        await transaction.CommitAsync(cancel);
+        return made;
+    }
 
-        // As late as can be, since others wait for theirs from here on.
-        foreach (var field in fields.Where(field => field.Type == FieldType.AutoNumber))
+    /// <summary>Adds to a batch what makes a new record, after everything about it was found right.</summary>
+    /// <param name="batch">In a transaction. Others who want a number of the same kind wait until that ends.</param>
+    /// <param name="values">What it has in each field. What is not in it is empty, or as a new record begins.</param>
+    /// <param name="rows">All rows of each kind that it has.</param>
+    /// <param name="workflow">The one that creates it, or null when somebody adds it.</param>
+    private async Task AddRecordAsync(
+        NpgsqlBatch batch, Person person, string entity, RecordVersion made, Dictionary<string, object?> values, Dictionary<string, CheckedRows> rows, string? workflow, CancellationToken cancel)
+    {
+        var (_, fields, _, _, kinds, _) = _application.Entities[entity];
+        var all = new Dictionary<string, object?>(values);
+        foreach (var field in fields.Where(field => field.Default is not null))
         {
-            values[field.Name] = await Counter.NextAsync(connection, _application, _sql, entity, field, cancel);
+            all.TryAdd(field.Name, field.Default);
         }
 
-        var changes = Change.Between(null, Entry.TextsOf(values)).ToDictionary(change => change.Key, change => (object)change.Value);
-        await using var batch = new NpgsqlBatch(connection);
-        batch.BatchCommands.Add(Insert(entity, [(Sql.Id, made.Id), (Sql.Version, made.Version)], values));
-        foreach (var kind in kinds)
+        foreach (var field in fields.Where(field => field.Type == FieldType.AutoNumber))
+        {
+            all[field.Name] = await Counter.NextAsync(batch.Connection!, _application, _sql, entity, field, cancel);
+        }
+
+        var changes = Change.Between(null, Entry.TextsOf(all)).ToDictionary(change => change.Key, change => (object)change.Value);
+        batch.BatchCommands.Add(Insert(entity, [(Sql.Id, made.Id), (Sql.Version, made.Version)], all));
+        foreach (var kind in kinds.Where(kind => rows.ContainsKey(kind.Name)))
         {
             AddRows(batch, entity, kind, made.Id, [], rows[kind.Name], changes);
         }
 
-        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes));
-        await WriteAsync(batch, cancel);
-        await transaction.CommitAsync(cancel);
-        return made;
+        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes, workflow));
     }
 
     /// <param name="seen">The record as the person saw it. When it has changed since, nothing is written.</param>
@@ -240,7 +251,7 @@ public sealed class Records
         var fields = all.Fields.Where(field => field.IsEntered && entered.Values.ContainsKey(field.Name)).ToList();
         var kinds = all.Rows.Where(kind => entered.Rows.ContainsKey(kind.Name)).ToList();
         var (values, rows) = await CheckedAsync(entity, seen.Id, fields, kinds, entered, cancel);
-        return await ChangeAsync(person, entity, seen, all.UpdateWhen, null, _ => values, rows, cancel);
+        return await ChangeAsync(person, entity, seen, values, rows, null, cancel);
     }
 
     /// <summary>Lets a record take the step that a workflow describes.</summary>
@@ -258,42 +269,32 @@ public sealed class Records
 
         var asked = workflow.Asks.Select(ask => all.Fields.Single(field => field.Name == ask.Field) is var field && ask.Required ? field with { Required = true } : field).ToList();
         var (values, _) = await CheckedAsync(entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
-        return await ChangeAsync(person, entity, seen, workflow.Requires, name, before =>
-        {
-            foreach (var (field, value) in workflow.Writes)
-            {
-                values[field] = value.ValueOf(before, person.Id);
-            }
-
-            return values;
-        }, [], cancel);
+        return await ChangeAsync(person, entity, seen, values, [], name, cancel);
     }
 
     /// <summary>Changes a record after everything about the change itself was found right.</summary>
-    /// <param name="when">The condition under which the record can be changed so, or null when it always can.</param>
-    /// <param name="workflow">The one that changes it, or null when it is none. That it was run is kept also when every value is as it was.</param>
-    /// <param name="write">Gives what is to be written, from the values that the record has until then.</param>
+    /// <param name="values">What was entered for each field that is to change.</param>
     /// <param name="rows">All rows of each kind that is to change.</param>
+    /// <param name="name">The workflow that changes it, or null when somebody updates it. That one was run is kept also when every value is as it was.</param>
     private async Task<RecordVersion> ChangeAsync(
         Person person,
         string entity,
         RecordVersion seen,
-        Expression? when,
-        string? workflow,
-        Func<Dictionary<string, object?>, Dictionary<string, object?>> write,
+        Dictionary<string, object?> values,
         Dictionary<string, CheckedRows> rows,
+        string? name,
         CancellationToken cancel)
     {
-        var (_, fields, _, _, kinds, _) = _application.Entities[entity];
+        var (_, fields, _, _, kinds, updateWhen) = _application.Entities[entity];
+        var workflow = name is null ? null : _application.Workflows[name];
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
 
         // Nobody else can change it or its rows from here on, so what is read now is what the change replaces. Others can
         // still refer to it, which FOR UPDATE would not let them, except while a unique value of it is being written.
         await using var command = Command(
-            $"SELECT {string.Join(", ", _keys.Concat(fields.Select(field => Sql.Column(field.Name))))} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR NO KEY UPDATE", [seen.Id], connection);
-        Dictionary<string, object?> values;
-        Dictionary<string, Change> changed;
+            $"SELECT {string.Join(", ", [.. _keys, .. fields.Select(field => Sql.Column(field.Name)), "now()"])} FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1 FOR NO KEY UPDATE", [seen.Id], connection);
+        Situation now;
         await using (var reader = await command.ExecuteReaderAsync(cancel))
         {
             await GoToRecordAsync(reader, cancel);
@@ -303,15 +304,31 @@ public sealed class Records
             }
 
             var before = ValuesOf(reader, _keys.Length, fields);
-            if (when?.IsTrue(before, person.Id) == false)
+            if ((workflow is null ? updateWhen : workflow.Requires)?.IsTrue(before, person.Id) == false)
             {
                 throw new RefusedRecordException(Refusal.NotNow, []);
             }
 
-            values = write(before);
-            changed = Change.Between(Entry.TextsOf(before), Entry.TextsOf(values));
+            // The moment that the history and the numbers of records get too.
+            now = new Situation(before, person.Id) { Record = seen.Id, Today = _application.DayOf(await reader.GetFieldValueAsync<DateTimeOffset>(_keys.Length + fields.Count, cancel)) };
         }
 
+        var entered = values.Keys.ToList();
+        if (workflow is not null)
+        {
+            var named = workflow.Writes.Values.Concat(workflow.Creates.SelectMany(creation => creation.Values.Values)).SelectMany(value => value.Named).Distinct().ToList();
+            if (named.Count > 0)
+            {
+                now = (await SituationsAsync(connection, now, entity, fields, named, Sql.Id, cancel)).Single();
+            }
+
+            foreach (var (field, value) in workflow.Writes)
+            {
+                values[field] = value.ValueOf(now);
+            }
+        }
+
+        var changed = Change.Between(Entry.TextsOf(now.Values), Entry.TextsOf(values));
         var made = seen with { Version = seen.Version + 1 };
         var changes = changed.ToDictionary(change => change.Key, change => (object)change.Value);
         await using var batch = new NpgsqlBatch(connection);
@@ -321,15 +338,65 @@ public sealed class Records
             AddRows(batch, entity, kind, made.Id, await RowsAsync(connection, entity, kind, made.Id, cancel), rows[kind.Name], changes);
         }
 
-        if (changes.Count == 0 && workflow is null)
+        if (changes.Count == 0 && name is null)
         {
             return seen;
         }
 
-        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes, workflow));
-        await WriteAsync(batch, cancel);
+        batch.BatchCommands.Add(History.Entry(_application.Name, entity, made, person, changes, name));
+
+        // Always in the same order, so that no two who wait for the numbers of several entities wait for each other.
+        foreach (var creation in (workflow?.Creates ?? []).OrderBy(creation => creation.Entity, StringComparer.Ordinal))
+        {
+            await CreateFromAsync(batch, person, now, entity, creation, name!, cancel);
+        }
+
+        await WriteAsync(batch, entity, entered, cancel);
         await transaction.CommitAsync(cancel);
         return made;
+    }
+
+    /// <summary>Adds to a batch a record that a workflow creates from the one that it runs on.</summary>
+    private async Task CreateFromAsync(NpgsqlBatch batch, Person person, Situation now, string entity, Creation creation, string workflow, CancellationToken cancel)
+    {
+        var rows = new Dictionary<string, CheckedRows>();
+        foreach (var (kind, (each, values)) in creation.Rows)
+        {
+            var fields = _application.Entities[entity].Rows.Single(rows => rows.Name == each).Fields;
+            var named = values.Values.SelectMany(value => value.Named).Distinct().ToList();
+            rows.Add(kind, [.. (await SituationsAsync(batch.Connection!, now, Sql.RowsOf(entity, each), fields, named, Sql.Record, cancel)).Select(row => ((Guid?)null, ValuesIn(values, row)))]);
+        }
+
+        await AddRecordAsync(batch, person, creation.Entity, new RecordVersion(Guid.CreateVersion7(), 1), ValuesIn(creation.Values, now), rows, workflow, cancel);
+
+        static Dictionary<string, object?> ValuesIn(IReadOnlyDictionary<string, Expression> values, Situation at) => values.ToDictionary(value => value.Key, value => value.Value.ValueOf(at));
+    }
+
+    /// <summary>Reads records or rows with what expressions name of the records that these refer to.</summary>
+    /// <param name="now">What holds for all of them.</param>
+    /// <param name="table">The name of an entity, or of the table of rows.</param>
+    /// <param name="key">The column with the id of the record that the workflow runs on.</param>
+    /// <returns>The situation for each, which are rows in their order or the record alone.</returns>
+    private async Task<List<Situation>> SituationsAsync(
+        NpgsqlConnection connection, Situation now, string table, IReadOnlyList<Field> fields, List<Through> named, string key, CancellationToken cancel)
+    {
+        var references = named.Select(through => through.Reference).Distinct().Select(name => fields.Single(field => field.Name == name)).ToDictionary(field => field.Name);
+        var columns = fields.Select(field => $"{Own}.{Sql.Column(field.Name)}").Concat(named.Select(through => $"{Orders.Joined(references[through.Reference])}.{Sql.Column(through.Field)}"));
+        var joins = references.Values.Select(field => $" LEFT JOIN {_sql.Table(field.To!)} {Orders.Joined(field)} ON {Orders.Joined(field)}.{Sql.Id} = {Own}.{Sql.Column(field.Name)}");
+        await using var command = Command(
+            $"SELECT {string.Join(", ", columns)} FROM {_sql.Table(table)} {Own}{string.Concat(joins)} WHERE {Own}.{key} = $1{(key == Sql.Record ? $" ORDER BY {Own}.{Sql.Position}" : "")}", [now.Record], connection);
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var found = new List<Situation>();
+        while (await reader.ReadAsync(cancel))
+        {
+            found.Add(now with
+            {
+                Values = ValuesOf(reader, 0, fields),
+                Others = named.Index().ToDictionary(through => through.Item, through => ValueAt(reader, fields.Count + through.Index)),
+            });
+        }
+
+        return found;
     }
 
     /// <summary>
@@ -450,7 +517,9 @@ public sealed class Records
     }
 
     private static Dictionary<string, object?> ValuesOf(NpgsqlDataReader reader, int first, IReadOnlyList<Field> fields) =>
-        fields.Index().ToDictionary(field => field.Item.Name, field => reader.GetValue(first + field.Index) is var value and not DBNull ? value : null);
+        fields.Index().ToDictionary(field => field.Item.Name, field => ValueAt(reader, first + field.Index));
+
+    private static object? ValueAt(NpgsqlDataReader reader, int column) => reader.GetValue(column) is var value and not DBNull ? value : null;
 
     /// <summary>Whether somebody may update a record as it is now.</summary>
     private bool MayUpdate(Person person, string entity, Dictionary<string, object?> values) =>
@@ -508,7 +577,8 @@ public sealed class Records
 
     /// <summary>Writes a record together with its rows and its entry in the history.</summary>
     /// <param name="batch">In a transaction, so that all of it is written or nothing.</param>
-    private async Task WriteAsync(NpgsqlBatch batch, CancellationToken cancel)
+    /// <param name="entered">The fields that somebody entered something for.</param>
+    private async Task WriteAsync(NpgsqlBatch batch, string entity, IReadOnlyCollection<string> entered, CancellationToken cancel)
     {
         try
         {
@@ -516,8 +586,11 @@ public sealed class Records
         }
         catch (PostgresException problem) when (problem.SqlState == PostgresErrorCodes.UniqueViolation && _unique.TryGetValue(problem.ConstraintName ?? "", out var field))
         {
-            // Somebody else wrote the same value after it was checked.
-            throw new RefusedRecordException(Refusal.Values, [new FieldProblem(field, FieldProblemCode.Taken)]);
+            // Somebody else wrote the same value after it was checked. Or a workflow has created its record already, and
+            // then nobody can enter another value.
+            throw problem.TableName == entity && entered.Contains(field)
+                ? new RefusedRecordException(Refusal.Values, [new FieldProblem(field, FieldProblemCode.Taken)])
+                : new RefusedRecordException(Refusal.NotNow, []);
         }
     }
 
