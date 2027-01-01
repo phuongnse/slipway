@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 /// <summary>What somebody gets to know and to do whose role lets them see only a part of the records.</summary>
 public sealed class PartialRightsTests : IAsyncLifetime
 {
-    private const string Api = "/api/permits/records";
+    private const string Api = "/api/permits/office/records";
 
     private Installation _slipway = null!;
     private string _own = "";
@@ -209,7 +209,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
     {
         using var agent = await _slipway.SignedInAsync("programme-keeper", "agent");
 
-        var site = await agent.Http.GetFromJsonAsync<JsonElement>("/api/permits/sites/office", Cancel);
+        var site = await agent.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
 
         // Which papers wait for a decision would tell who proposed them.
         Assert.Equal(["to-propose", "companies", "permits"], Names(site.GetProperty("pages")));

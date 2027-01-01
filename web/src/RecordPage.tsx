@@ -13,7 +13,7 @@ import { useWords } from './words'
 /** One record on a page of its own, or the form that changes it or adds one. */
 export function RecordPage({
   part,
-  application,
+  api,
   site,
   timeZone,
   address,
@@ -22,7 +22,7 @@ export function RecordPage({
   change,
 }: {
   part: PartView
-  application: string
+  api: string
   /** What the site is called. */
   site: string
   /** In which times are shown. */
@@ -35,7 +35,7 @@ export function RecordPage({
   id?: string
   change: boolean
 }) {
-  const records = useMemo(() => recordsOf(application, part.entity), [application, part])
+  const records = useMemo(() => recordsOf(api, part.entity), [api, part])
   const {
     value: record,
     problem,
@@ -67,7 +67,7 @@ export function RecordPage({
     <Details
       part={part}
       records={records}
-      application={application}
+      api={api}
       record={record}
       timeZone={timeZone}
       address={address}
@@ -77,7 +77,7 @@ export function RecordPage({
     <Editor
       part={part}
       records={records}
-      application={application}
+      api={api}
       record={record}
       address={address}
       back={record ? `${address}/${record.id}` : list}
@@ -88,7 +88,7 @@ export function RecordPage({
 function Details({
   part,
   records,
-  application,
+  api,
   record,
   timeZone,
   address,
@@ -96,7 +96,7 @@ function Details({
 }: {
   part: PartView
   records: Records
-  application: string
+  api: string
   record: ShownRecord
   timeZone: string
   address: string
@@ -154,7 +154,7 @@ function Details({
         <RecordDialog
           part={part}
           records={records}
-          application={application}
+          api={api}
           record={record}
           workflow={running}
           close={() => setRunning(undefined)}
@@ -172,14 +172,14 @@ function Details({
 function Editor({
   part,
   records,
-  application,
+  api,
   record,
   address,
   back,
 }: {
   part: PartView
   records: Records
-  application: string
+  api: string
   record?: ShownRecord
   address: string
   /** Where somebody goes who does not save. */
@@ -212,7 +212,7 @@ function Editor({
           form={form}
           part={part}
           records={records}
-          application={application}
+          api={api}
           record={record}
           busy={busy}
           setBusy={setBusy}

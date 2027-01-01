@@ -54,7 +54,7 @@ public sealed partial class PageTests : IAsyncLifetime
     {
         using var browser = new Browser(_slipway.Address);
 
-        await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/signin-oidc?code=old&state=old", HttpStatusCode.BadRequest);
+        await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/signin-officers?code=old&state=old", HttpStatusCode.BadRequest);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 {
   "label": { "vi": "Văn phòng", "en": "Office" },
+  "signIn": "officers",
   "pages": ["companies"]
 }

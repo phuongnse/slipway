@@ -15,6 +15,7 @@ public sealed record Application(
     IReadOnlyDictionary<string, Workflow> Workflows,
     IReadOnlyDictionary<string, Page> Pages,
     IReadOnlyDictionary<string, Role> Roles,
+    IReadOnlyDictionary<string, SignIn> SignIns,
     IReadOnlyDictionary<string, Site> Sites)
 {
     /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
@@ -192,8 +193,15 @@ public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, strin
 public sealed record SingleRecord(string Of, IReadOnlyList<RecordAction> Actions, IReadOnlyList<string> Workflows) : Part(Of, Actions);
 
 /// <summary>Pages that belong together, in the order of the menu, and how they look. Whoever can use something on one of them can open it.</summary>
+/// <param name="SignIn">The sign-in through which people come to it. It knows nobody who has come only through another.</param>
 /// <param name="Theme">What is its own in how it looks, or null when it looks as Slipway does by default.</param>
-public sealed record Site(IReadOnlyDictionary<string, string> Label, IReadOnlyList<string> Pages, Theme? Theme);
+public sealed record Site(IReadOnlyDictionary<string, string> Label, string SignIn, IReadOnlyList<string> Pages, Theme? Theme);
+
+/// <summary>
+/// A way for people to sign in, such as with the accounts of a company. Where that is differs from one installation to
+/// the next, so the settings of the server say it under the same name, and no file of an application has a secret.
+/// </summary>
+public sealed record SignIn(IReadOnlyDictionary<string, string> Label);
 
 /// <summary>How a site looks, in words that hold whatever it is drawn with.</summary>
 /// <param name="Color">The main colour, such as #453b8f. White and it can be read on each other.</param>

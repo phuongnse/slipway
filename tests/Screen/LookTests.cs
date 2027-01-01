@@ -12,7 +12,7 @@ public sealed class LookTests
     private static readonly (string File, string Content)[] _twoPages =
     [
         ("pages/others.json", """{ "label": { "vi": "Khác", "en": "Others" }, "content": [{ "show": "table", "of": "company" }] }"""),
-        (Office, $$"""{ {{Label}}, "pages": ["companies", "others"] }"""),
+        (Office, $$"""{ {{Label}}, "signIn": "officers", "pages": ["companies", "others"] }"""),
     ];
 
     [Theory]
@@ -20,7 +20,7 @@ public sealed class LookTests
     [InlineData(""", "theme": { "color": "#0a6c78" } """, "rgb(10, 108, 120)")]
     public async Task A_site_has_its_own_main_colour_or_else_that_of_Slipway(string theme, string color)
     {
-        await using var slipway = await Installation.StartAsync(changes: (Office, $$"""{ {{Label}}, "pages": ["companies"]{{theme}} }"""));
+        await using var slipway = await Installation.StartAsync(changes: (Office, $$"""{ {{Label}}, "signIn": "officers", "pages": ["companies"]{{theme}} }"""));
         await using var keeper = await OpenPage.WithRoleAsync(slipway, "programme-keeper");
 
         await Expect(keeper.Button("Add")).ToHaveCSSAsync("background-color", color);

@@ -74,7 +74,7 @@ internal static class Issuing
         ("pages/paper.json", """{ "label": { "vi": "Đơn", "en": "Paper" }, "content": [{ "show": "record", "of": "paper", "actions": ["create", "update"], "workflows": ["propose", "issue", "send-back"] }] }"""),
         ("pages/permits.json", """{ "label": { "vi": "Giấy phép", "en": "Permits" }, "content": [{ "show": "table", "of": "permit", "opens": "permit", "fields": ["number", "companyName", "validTo"] }] }"""),
         ("pages/permit.json", """{ "label": { "vi": "Giấy phép", "en": "Permit" }, "content": [{ "show": "record", "of": "permit" }] }"""),
-        ("sites/office.json", """{ "label": { "vi": "Văn phòng", "en": "Office" }, "pages": ["to-propose", "to-decide", "companies", "permits"] }"""),
+        ("sites/office.json", """{ "label": { "vi": "Văn phòng", "en": "Office" }, "signIn": "officers", "pages": ["to-propose", "to-decide", "companies", "permits"] }"""),
         ("roles/officer.json", Both),
         ("roles/programme-keeper.json", Both),
     ];

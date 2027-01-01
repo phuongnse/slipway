@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -28,19 +29,27 @@ internal sealed class Installation : IAsyncDisposable
 
     public static string[] Settings(string database, string signIn, string? application = null) =>
         // Only warnings and errors: a failed test must not be lost among a line for every step of every request that the servers write.
-        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying", "--Logging:LogLevel:Default", "Warning"];
+        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, .. SignIn("officers", signIn), "--Logging:LogLevel:Default", "Warning"];
 
-    public static async Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes)
+    /// <param name="address">Where people sign in.</param>
+    public static string[] SignIn(string name, string address) =>
+        [$"--signIns:{name}:address", address, $"--signIns:{name}:client", "slipway", $"--signIns:{name}:secret", "only-for-trying"];
+
+    public static Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes) => StartAsync(signIn, [], changes);
+
+    /// <param name="settings">Those that it has beside the usual ones.</param>
+    public static async Task<Installation> StartAsync(string? signIn, string[] settings, params (string File, string Content)[] changes)
     {
         var application = changes.Length == 0 ? _permits : CopyWith(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
-        var app = await SlipwayServer.BuildAsync(Settings(database, keycloak, application));
+        var app = await SlipwayServer.BuildAsync([.. Settings(database, keycloak, application), .. settings]);
         await app.StartAsync(TestContext.Current.CancellationToken);
         return new Installation(app, database, application);
     }
 
-    /// <returns>A browser in which somebody has signed in who has these roles, and no others.</returns>
+    /// <summary>Lets somebody sign in who has these roles, and no others.</summary>
+    /// <returns>Their browser.</returns>
     public async Task<Browser> SignedInAsync(string account, params string[] roles)
     {
         var browser = new Browser(Address);
@@ -55,10 +64,18 @@ internal sealed class Installation : IAsyncDisposable
     }
 
     private CookieAuthenticationOptions Sessions =>
-        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("officers");
 
     /// <summary>Sessions are judged from now on as if so much time had passed.</summary>
     public void MoveOn(TimeSpan time) => Sessions.TimeProvider = new LaterClock(time);
+
+    /// <summary>From now on whoever vouches for the people of a sign-in names no address for signing out, as Google does.</summary>
+    public async Task OfferNoWayOutAsync(string signIn)
+    {
+        var provider = _app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get($"{signIn}:provider");
+        var configuration = await provider.ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
+        configuration.EndSessionEndpoint = null;
+    }
 
     /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>
     public void CloseBrowsersThatAsk(string path)

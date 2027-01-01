@@ -70,7 +70,7 @@ export function RecordForm({
   form,
   part,
   records,
-  application,
+  api,
   record,
   workflow,
   busy,
@@ -83,7 +83,7 @@ export function RecordForm({
   form: FormInstance<Entry>
   part: PartView
   records: Records
-  application: string
+  api: string
   record?: Known
   /** The name of the one that the record is to go through with what is entered. Without one, the record itself is saved. */
   workflow?: string
@@ -113,13 +113,13 @@ export function RecordForm({
 
   const shared = useMemo(
     (): Shared => ({
-      application,
+      api,
       texts,
       chosen: ({ id, text }) => setTexts((before) => ({ ...before, [id]: text })),
       changed: (path) =>
         form.setFields([{ name: path, errors: [], warnings: [] }] as unknown as Parameters<typeof form.setFields>[0]),
     }),
-    [application, texts, form],
+    [api, texts, form],
   )
 
   const store = async ({ values, rows }: Entry) => {

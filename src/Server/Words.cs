@@ -13,8 +13,12 @@ internal sealed record Words
     {
         Language = "en",
         NoPage = "There is no such page.",
+        WhereTo = "Where do you want to go?",
         SignInFailed = "Signing in did not work.",
-        SignInUnreachable = "The sign-in cannot be reached.",
+        SignInUnreachable = signIn => $"The sign-in “{signIn}” cannot be reached.",
+        NotThisAccount = signIn => $"This account cannot be used for “{signIn}”.",
+        SignedOutHere = signIn => $"You have signed out of Slipway. In this browser you can still be signed in to your account for “{signIn}”.",
+        AnotherAccount = "Use another account",
         ToFirstPage = "Go to the first page",
         Again = "Try again",
     };
@@ -23,8 +27,12 @@ internal sealed record Words
     {
         Language = "vi",
         NoPage = "Không có trang này.",
+        WhereTo = "Bạn muốn vào đâu?",
         SignInFailed = "Đăng nhập không thành công.",
-        SignInUnreachable = "Không kết nối được với hệ thống đăng nhập.",
+        SignInUnreachable = signIn => $"Không kết nối được với hệ thống đăng nhập “{signIn}”.",
+        NotThisAccount = signIn => $"Không dùng được tài khoản này cho “{signIn}”.",
+        SignedOutHere = signIn => $"Bạn đã đăng xuất khỏi Slipway. Trên trình duyệt này, tài khoản của bạn ở “{signIn}” có thể vẫn đang đăng nhập.",
+        AnotherAccount = "Dùng tài khoản khác",
         ToFirstPage = "Về trang đầu",
         Again = "Thử lại",
     };
@@ -34,9 +42,17 @@ internal sealed record Words
 
     public required string NoPage { get; init; }
 
+    public required string WhereTo { get; init; }
+
     public required string SignInFailed { get; init; }
 
-    public required string SignInUnreachable { get; init; }
+    public required Func<string, string> SignInUnreachable { get; init; }
+
+    public required Func<string, string> NotThisAccount { get; init; }
+
+    public required Func<string, string> SignedOutHere { get; init; }
+
+    public required string AnotherAccount { get; init; }
 
     public required string ToFirstPage { get; init; }
 

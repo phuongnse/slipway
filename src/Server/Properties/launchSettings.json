@@ -6,9 +6,9 @@
       "environmentVariables": {
         "application": "samples/trade-permits",
         "database": "Host=localhost;Port=54320;Username=slipway;Password=only-for-trying",
-        "signIn__address": "http://localhost:54380/realms/slipway",
-        "signIn__client": "slipway",
-        "signIn__secret": "only-for-trying"
+        "signIns__officers__address": "http://localhost:54380/realms/slipway",
+        "signIns__officers__client": "slipway",
+        "signIns__officers__secret": "only-for-trying"
       }
     }
   }

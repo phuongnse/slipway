@@ -2,53 +2,69 @@ using System.Security.Claims;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
+using Slipway.Model;
 using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
 /// <summary>
-/// Signs people in with OpenID Connect. That says only who somebody is. The encrypted cookie of the browser holds the
-/// id of a session, and the token that signing out needs. Whose session it is and what they may do is asked again for
-/// each request, so a session that is ended and a role that is taken away are gone at once.
+/// Signs people in with OpenID Connect. That says only who somebody is. An application can have several sign-ins, and
+/// each has a cookie of its own, so that somebody can be signed in through two of them and neither site takes them for
+/// the other. The encrypted cookie holds the id of a session, and the token that signing out needs. Whose session it is
+/// and what they may do is asked again for each request, so a session that is ended and a role that is taken away are
+/// gone at once.
 /// </summary>
 internal static partial class SignIn
 {
     private const string SessionClaim = "session";
 
+    // What the session keeps of where the browser is led when somebody signs out.
+    private const string Leads = "leads";
+
     private static readonly TimeSpan _length = TimeSpan.FromHours(12);
 
-    public static void AddSignIn(this IServiceCollection services, SignInSettings settings) =>
-        services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationScheme)
-            .AddCookie(options =>
+    /// <summary>Whoever asks as somebody names the sign-in, whose cookie has its name. Nobody is known without that.</summary>
+    public static void AddSignIns(this IServiceCollection services, Application application, IReadOnlyDictionary<string, SignInSettings> signIns)
+    {
+        var ways = services.AddAuthentication();
+        foreach (var (name, settings) in signIns)
+        {
+            ways.AddCookie(name, options =>
             {
-                options.Cookie.Name = "slipway";
+                options.Cookie.Name = $"slipway.{application.Name}.{name}";
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.ExpireTimeSpan = _length;
                 options.SlidingExpiration = false;
-                options.Events.OnValidatePrincipal = KnowAgainAsync;
+                options.Events.OnValidatePrincipal = context => KnowAgainAsync(context, name);
                 // Only the page leads people to the sign-in. Whoever asks for something else gets a plain answer.
                 options.Events.OnRedirectToLogin = context =>
                 {
                     context.Response.StatusCode = StatusCodes.Status401Unauthorized;
                     return Task.CompletedTask;
                 };
-            })
-            .AddOpenIdConnect(options =>
+            });
+            ways.AddOpenIdConnect(ProviderOf(name), options =>
             {
                 options.Authority = settings.Address.ToString();
                 // The settings allow an address without encryption only on this machine.
                 options.RequireHttpsMetadata = settings.Address.Scheme == Uri.UriSchemeHttps;
                 options.ClientId = settings.Client;
                 options.ClientSecret = settings.Secret;
+                options.SignInScheme = options.SignOutScheme = name;
+                // Each has an address of its own for the way back, by which the answer finds the sign-in that asked.
+                options.CallbackPath = $"/signin-{name}";
+                options.SignedOutCallbackPath = $"/signout-callback-{name}";
+                options.RemoteSignOutPath = PathString.Empty;
                 options.ResponseType = OpenIdConnectResponseType.Code;
                 // The browser comes back with a link, so no cookie has to travel with a form of another site.
                 options.ResponseMode = OpenIdConnectResponseMode.Query;
                 options.CorrelationCookie.SameSite = options.NonceCookie.SameSite = SameSiteMode.Lax;
                 options.CorrelationCookie.SecurePolicy = options.NonceCookie.SecurePolicy = CookieSecurePolicy.SameAsRequest;
                 options.MapInboundClaims = false;
-                options.Events.OnTokenValidated = MeetAsync;
+                options.Events.OnTokenValidated = context => MeetAsync(context, name, settings);
                 options.Events.OnRemoteFailure = context =>
                 {
                     context.HandleResponse();
@@ -56,24 +72,43 @@ internal static partial class SignIn
                     return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, words => (words.SignInFailed, words.Again));
                 };
             });
+        }
+    }
 
     /// <summary>Leads the browser to the sign-in, and from there back to an address of Slipway.</summary>
-    public static Task EnterAsync(HttpContext context, string back) =>
-        GoAsync(context, () => context.ChallengeAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = back }));
+    public static Task EnterAsync(HttpContext context, string signIn, string back) =>
+        GoAsync(context, signIn, () => context.ChallengeAsync(ProviderOf(signIn), new AuthenticationProperties { RedirectUri = back }));
+
+    /// <returns>Who has come through this sign-in, and where signing out leads from there, or null when nobody has.</returns>
+    public static async Task<(Person Person, IReadOnlyList<string> LeadsTo)?> KnowAsync(HttpContext context, string signIn) =>
+        await context.AuthenticateAsync(signIn) is { Succeeded: true } known
+            ? (PersonOf(known.Principal), known.Properties.Items.TryGetValue(Leads, out var leads) ? leads!.Split(' ') : [])
+            : null;
 
     /// <summary>
     /// Ends the session here, so that a copy of the cookie is worth nothing either, and then where people sign in, or the
-    /// next click would sign the same person in again.
+    /// next click would sign the same person in again. Not everybody who vouches for people lets them sign out from
+    /// elsewhere. Google does not, and then Slipway says that only the session here has ended.
     /// </summary>
-    public static async Task LeaveAsync(HttpContext context)
+    public static async Task LeaveAsync(HttpContext context, string signIn)
     {
-        if (context.User.FindFirst(SessionClaim) is { } session)
+        if ((await context.AuthenticateAsync(signIn)).Principal?.FindFirst(SessionClaim) is { } session)
         {
             await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value));
         }
 
-        await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
-        await GoAsync(context, () => context.SignOutAsync(OpenIdConnectDefaults.AuthenticationScheme, new AuthenticationProperties { RedirectUri = "/" }));
+        await context.SignOutAsync(signIn);
+        await GoAsync(context, signIn, async () =>
+        {
+            if ((await ProviderAsync(context, signIn)).EndSessionEndpoint is { Length: > 0 })
+            {
+                await context.SignOutAsync(ProviderOf(signIn), new AuthenticationProperties { RedirectUri = "/" });
+            }
+            else
+            {
+                await Screen.SayAsync(context, StatusCodes.Status200OK, words => (words.SignedOutHere(LabelOf(context, signIn)), words.ToFirstPage));
+            }
+        });
     }
 
     /// <summary>Who sent a request, with the roles that they have now.</summary>
@@ -82,22 +117,47 @@ internal static partial class SignIn
         principal.FindFirstValue(ClaimTypes.Name)!,
         [.. principal.FindAll(ClaimTypes.Role).Select(role => role.Value)]);
 
-    private static async Task MeetAsync(TokenValidatedContext context)
+    private static async Task MeetAsync(TokenValidatedContext context, string signIn, SignInSettings settings)
     {
         var token = context.SecurityToken;
+        var provider = await ProviderAsync(context.HttpContext, signIn);
+        var idToken = context.TokenEndpointResponse!.IdToken;
+        if (!settings.Requires.All(required => token.Claims.Any(claim => claim.Type == required.Key && claim.Value == required.Value)))
+        {
+            // Before anything is kept of somebody who has no business here.
+            context.HandleResponse();
+            await RefuseAsync(context.HttpContext, signIn, provider, idToken);
+            return;
+        }
+
         var name = context.Principal!.FindFirstValue("preferred_username") ?? context.Principal!.FindFirstValue("name") ?? token.Subject;
         var people = PeopleOf(context.HttpContext);
         var person = await people.MeetAsync(token.Issuer, token.Subject, name, context.HttpContext.RequestAborted);
-        var session = await people.StartSessionAsync(person, _length, context.HttpContext.RequestAborted);
+        var session = await people.StartSessionAsync(person, signIn, _length, context.HttpContext.RequestAborted);
         context.Principal = Principal(new Claim(SessionClaim, session.ToString()));
         // Signing out there goes without another question only for whoever shows this.
-        context.Properties!.StoreTokens([new AuthenticationToken { Name = OpenIdConnectParameterNames.IdToken, Value = context.TokenEndpointResponse!.IdToken }]);
+        context.Properties!.StoreTokens([new AuthenticationToken { Name = OpenIdConnectParameterNames.IdToken, Value = idToken }]);
+        // It leads to where people sign out there, and then it may be to where they sign in.
+        context.Properties!.Items[Leads] = string.Join(' ', new[] { provider.EndSessionEndpoint, provider.AuthorizationEndpoint }
+            .Where(address => !string.IsNullOrEmpty(address)).Select(address => new Uri(address).GetLeftPart(UriPartial.Authority)).Distinct());
     }
 
-    private static async Task KnowAgainAsync(CookieValidatePrincipalContext context)
+    /// <summary>
+    /// Says that an account cannot be used. Whoever vouches for it still knows the browser and would name the same one
+    /// again, so the way to another leads through signing out there, as far as that can be done from here.
+    /// </summary>
+    private static Task RefuseAsync(HttpContext context, string signIn, OpenIdConnectConfiguration provider, string idToken)
+    {
+        var another = provider.EndSessionEndpoint is { Length: > 0 } end
+            ? new OpenIdConnectMessage { IssuerAddress = end, IdTokenHint = idToken, PostLogoutRedirectUri = $"{context.Request.Scheme}://{context.Request.Host}/" }.CreateLogoutRequestUrl()
+            : "/";
+        return Screen.SayAsync(context, StatusCodes.Status403Forbidden, words => (words.NotThisAccount(LabelOf(context, signIn)), [(words.AnotherAccount, another)]));
+    }
+
+    private static async Task KnowAgainAsync(CookieValidatePrincipalContext context, string signIn)
     {
         var session = context.Principal!.FindFirst(SessionClaim)!;
-        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value));
+        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), signIn);
         if (person is null)
         {
             // They have signed out, or the database was made anew. Whoever it is can sign in again.
@@ -113,11 +173,24 @@ internal static partial class SignIn
             .. person.Roles.Select(role => new Claim(ClaimTypes.Role, role))]));
     }
 
+    /// <summary>What goes to whoever vouches for people, beside the cookie. No name of a sign-in has such a letter.</summary>
+    private static string ProviderOf(string signIn) => $"{signIn}:provider";
+
+    /// <returns>What whoever vouches for people says of themselves. It is asked for once, and again now and then.</returns>
+    private static Task<OpenIdConnectConfiguration> ProviderAsync(HttpContext context, string signIn) =>
+        context.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(ProviderOf(signIn)).ConfigurationManager!.GetConfigurationAsync(CancellationToken.None);
+
+    private static string LabelOf(HttpContext context, string signIn)
+    {
+        var application = context.RequestServices.GetRequiredService<Application>();
+        return application.SignIns[signIn].Label[BrowserLanguage.Of(context.Request, application)];
+    }
+
     private static People PeopleOf(HttpContext context) => context.RequestServices.GetRequiredService<People>();
 
     private static ClaimsPrincipal Principal(params IEnumerable<Claim> claims) => new(new ClaimsIdentity(claims, "slipway"));
 
-    private static async Task GoAsync(HttpContext context, Func<Task> go)
+    private static async Task GoAsync(HttpContext context, string signIn, Func<Task> go)
     {
         try
         {
@@ -126,11 +199,11 @@ internal static partial class SignIn
         catch (InvalidOperationException problem) when (problem.InnerException is not null)
         {
             // Its description could not be read, so there is no address to go to.
-            CannotBeReached(context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn)), problem);
-            await Screen.SayAsync(context, StatusCodes.Status503ServiceUnavailable, words => (words.SignInUnreachable, words.Again));
+            CannotBeReached(context.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn)), signIn, problem);
+            await Screen.SayAsync(context, StatusCodes.Status503ServiceUnavailable, words => (words.SignInUnreachable(LabelOf(context, signIn)), words.Again));
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Error, Message = "The sign-in cannot be reached.")]
-    private static partial void CannotBeReached(ILogger logger, Exception problem);
+    [LoggerMessage(Level = LogLevel.Error, Message = "The sign-in {SignIn} cannot be reached.")]
+    private static partial void CannotBeReached(ILogger logger, string signIn, Exception problem);
 }

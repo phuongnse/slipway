@@ -28,7 +28,8 @@ public sealed class WorkflowFilesTests : IDisposable
         [Permits] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "permit", "opens": "permit", "fields": ["status", "code"] }] }""",
         [Page] = $$"""{ {{Label}}, "content": [{ "show": "record", "of": "permit", "actions": ["update"], "workflows": ["reject"] }] }""",
         [Officer] = """{ "records": [{ "entity": "permit", "may": ["read", "update"] }], "workflows": ["reject"] }""",
-        ["sites/office.json"] = $$"""{ {{Label}}, "pages": ["permits"] }""",
+        ["sites/office.json"] = $$"""{ {{Label}}, "signIn": "staff", "pages": ["permits"] }""",
+        ["sign-ins/staff.json"] = $$"""{ {{Label}} }""",
     };
 
     private readonly string _folder = Directory.CreateTempSubdirectory("slipway-").FullName;

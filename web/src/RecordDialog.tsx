@@ -9,7 +9,7 @@ import { useWords } from './words'
 export function RecordDialog({
   part,
   records,
-  application,
+  api,
   record,
   workflow,
   close,
@@ -17,7 +17,7 @@ export function RecordDialog({
 }: {
   part: PartView
   records: Records
-  application: string
+  api: string
   record?: ListedRecord
   /** The one to run on the record, or nothing when the record itself is changed or added. */
   workflow?: WorkflowView
@@ -55,7 +55,7 @@ export function RecordDialog({
         form={form}
         part={asked}
         records={records}
-        application={application}
+        api={api}
         record={record}
         workflow={workflow?.name}
         busy={busy}

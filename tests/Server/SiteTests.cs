@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 
 public sealed partial class SiteTests : IAsyncLifetime
 {
-    private const string Office = "/api/permits/sites/office";
+    private const string Office = "/api/permits/office";
     private const string Companies = "/permits/office/companies";
 
     private Installation _slipway = null!;
@@ -80,9 +80,9 @@ public sealed partial class SiteTests : IAsyncLifetime
         var site = await person.Http.GetFromJsonAsync<JsonElement>(Office, Cancel);
 
         Assert.Equal(0, site.GetProperty("pages").GetArrayLength());
-        // Nor does the first address lead anywhere.
+        // The first address leads to the site all the same, which says so.
         using var page = await person.Http.GetAsync("/", Cancel);
-        Assert.Equal((HttpStatusCode.OK, "/"), (page.StatusCode, page.RequestMessage!.RequestUri!.AbsolutePath));
+        Assert.Equal((HttpStatusCode.OK, "/permits/office"), (page.StatusCode, page.RequestMessage!.RequestUri!.AbsolutePath));
     }
 
     [Theory]

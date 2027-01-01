@@ -21,13 +21,22 @@ internal static class Api
         options.SerializerOptions.RespectRequiredConstructorParameters = true;
     });
 
-    public static void MapApi(this IEndpointRouteBuilder app, string application)
+    /// <summary>
+    /// Each site has all of it below an address of its own, which says through which sign-in somebody has to have come.
+    /// What they may do there does not depend on the site, only on their roles.
+    /// </summary>
+    public static void MapApi(this IEndpointRouteBuilder app, Application application)
     {
-        var api = app.MapGroup($"/api/{application}").RequireAuthorization();
-        api.MapGet("/sites/{site}", Results<Ok<SiteView>, NotFound> (string site, [FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
-            application.Sites.TryGetValue(site, out var found)
-                ? TypedResults.Ok(SiteView.Of(application, found, SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application)))
-                : TypedResults.NotFound());
+        foreach (var (name, site) in application.Sites)
+        {
+            app.MapGroup($"/api/{application.Name}/{name}").RequireAuthorization(policy => policy.AddAuthenticationSchemes(site.SignIn).RequireAuthenticatedUser()).MapSite(name);
+        }
+    }
+
+    private static void MapSite(this RouteGroupBuilder api, string site)
+    {
+        api.MapGet("", ([FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
+            TypedResults.Ok(SiteView.Of(application, application.Sites[site], SignIn.PersonOf(person).Roles, BrowserLanguage.Of(request, application))));
         api.MapRecords();
     }
 
@@ -50,7 +59,7 @@ internal static class Api
             return Task.CompletedTask;
         }));
         await using var app = builder.Build();
-        app.MapApi("{application}");
+        app.MapGroup("/api/{application}/{site}").MapSite("");
         // It knows its addresses only once it has started.
         await app.StartAsync();
         var described = await app.Services.GetRequiredKeyedService<IOpenApiDocumentProvider>("v1").GetOpenApiDocumentAsync();
