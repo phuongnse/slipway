@@ -54,6 +54,12 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
                 $"{column} NOT IN (SELECT {Sql.Id} FROM {sql.Table(to)})", $"no \"{to}\" that is there");
         }
 
+        if (field.Type == FieldType.Person)
+        {
+            yield return new Rule($"{field.Name} person", $"CONSTRAINT \"{field.Name} person\" FOREIGN KEY ({column}) REFERENCES {People.Table}",
+                $"{column} NOT IN (SELECT id FROM {People.Table})", "nobody that Slipway knows");
+        }
+
         if (field.Unique)
         {
             // Once within a record for its rows. Two of them can swap their values, so it holds only when all is written.

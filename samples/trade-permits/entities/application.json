@@ -2,6 +2,7 @@
   "label": { "vi": "Đơn xin phép", "en": "Application" },
   "shownBy": ["number"],
   "sortedBy": ["number", "company", "programme"],
+  "updateWhen": "status == 'submitted'",
   "fields": [
     {
       "name": "number",
@@ -22,6 +23,47 @@
       "type": "reference",
       "to": "programme",
       "required": true
+    },
+    {
+      "name": "status",
+      "label": { "vi": "Trạng thái", "en": "Status" },
+      "type": "choice",
+      "choices": [
+        { "name": "submitted", "label": { "vi": "Đã nộp", "en": "Submitted" } },
+        { "name": "proposed", "label": { "vi": "Chờ quyết định", "en": "Waiting for a decision" } },
+        { "name": "rejected", "label": { "vi": "Bị từ chối", "en": "Refused" } }
+      ],
+      "required": true,
+      "workflowOnly": true,
+      "default": "submitted"
+    },
+    {
+      "name": "assessment",
+      "label": { "vi": "Ý kiến xem xét", "en": "Assessment" },
+      "type": "text",
+      "multiline": true,
+      "maxLength": 1000,
+      "workflowOnly": true
+    },
+    {
+      "name": "assessedBy",
+      "label": { "vi": "Người xem xét", "en": "Assessed by" },
+      "type": "person",
+      "workflowOnly": true
+    },
+    {
+      "name": "reason",
+      "label": { "vi": "Lý do từ chối", "en": "Reason for the refusal" },
+      "type": "text",
+      "multiline": true,
+      "maxLength": 1000,
+      "workflowOnly": true
+    },
+    {
+      "name": "decidedBy",
+      "label": { "vi": "Người quyết định", "en": "Decided by" },
+      "type": "person",
+      "workflowOnly": true
     }
   ],
   "rows": [

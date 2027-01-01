@@ -21,6 +21,9 @@ public enum Refusal
     /// <summary>Somebody else changed the record after the person saw it.</summary>
     Changed,
 
+    /// <summary>The record is not ready for this, or not any more.</summary>
+    NotNow,
+
     /// <summary>Some values are wrong.</summary>
     Values,
 }

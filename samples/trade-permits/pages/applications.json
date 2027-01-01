@@ -1,4 +1,11 @@
 {
   "label": { "vi": "Đơn xin phép", "en": "Applications" },
-  "content": [{ "show": "table", "of": "application", "opens": "application" }]
+  "content": [
+    {
+      "show": "table",
+      "of": "application",
+      "opens": "application",
+      "fields": ["number", "company", "programme", "status"]
+    }
+  ]
 }

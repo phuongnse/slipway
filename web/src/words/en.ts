@@ -93,6 +93,7 @@ export const en: Words = {
     notAllowed: 'You may not do this.',
     notFound: 'This is no longer there.',
     changed: 'Somebody else changed this in the meantime. You now see what they saved. Look it over and save again.',
+    notNow: 'This cannot be done now, since the record has changed. Load the page again to see it.',
     values: 'Something here is not right yet.',
     signedOut: 'You are signed out. Sign in again in a new tab, then come back here and save again.',
     noAnswer: 'The server does not answer. Check your connection and try again.',

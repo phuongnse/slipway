@@ -1,0 +1,7 @@
+{
+  "label": { "vi": "Từ chối", "en": "Refuse" },
+  "record": "application",
+  "requires": "status == 'submitted' or status == 'proposed'",
+  "asks": [{ "field": "reason", "required": true }],
+  "writes": { "status": "'rejected'", "decidedBy": "currentUser()" }
+}

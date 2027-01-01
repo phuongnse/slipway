@@ -18,7 +18,7 @@ export function RecordTable({
   /** The address of the site, below which is the page that the table opens. */
   site: string
 }) {
-  const { entity, label, fields, sortedBy, opens, mayCreate, mayUpdate } = table
+  const { entity, label, fields, columns, sortedBy, opens, mayCreate, mayUpdate } = table
   const words = useWords()
   const { message } = App.useApp()
   const records = useMemo(() => recordsOf(application, entity), [application, entity])
@@ -51,29 +51,30 @@ export function RecordTable({
         loading={loading}
         dataSource={value?.records}
         columns={[
-          ...fields.map((field, index): TableColumnType<ListedRecord> => ({
-            key: field.name,
-            title: field.label,
-            align: alignOf(field),
-            render: (_, record) =>
-              opens && index === 0 ? (
-                <a href={`${site}/${opens}/${record.id}`}>{shown(field, record) ?? words.open}</a>
-              ) : (
-                shown(field, record)
-              ),
-            sorter: sortedBy.includes(field.name),
-            sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,
-            // The first one again after the last, so that a click always sorts.
-            sortDirections: ['ascend', 'descend', 'ascend'],
-          })),
+          ...columns
+            .flatMap((name) => fields.filter((field) => field.name === name))
+            .map((field, index): TableColumnType<ListedRecord> => ({
+              key: field.name,
+              title: field.label,
+              align: alignOf(field),
+              render: (_, record) =>
+                opens && index === 0 ? (
+                  <a href={`${site}/${opens}/${record.id}`}>{shown(field, record) ?? words.open}</a>
+                ) : (
+                  shown(field, record)
+                ),
+              sorter: sortedBy.includes(field.name),
+              sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,
+              // The first one again after the last, so that a click always sorts.
+              sortDirections: ['ascend', 'descend', 'ascend'],
+            })),
           ...(mayUpdate && !opens
             ? [
                 {
                   key: ' update',
                   align: 'end' as const,
-                  render: (_: unknown, record: ListedRecord) => (
-                    <Button onClick={() => setOpen(record)}>{words.update}</Button>
-                  ),
+                  render: (_: unknown, record: ListedRecord) =>
+                    record.mayUpdate && <Button onClick={() => setOpen(record)}>{words.update}</Button>,
                 },
               ]
             : []),
@@ -97,7 +98,7 @@ export function RecordTable({
       />
       {open && (
         <RecordDialog
-          table={table}
+          part={table}
           records={records}
           application={application}
           record={open === 'new' ? undefined : open}

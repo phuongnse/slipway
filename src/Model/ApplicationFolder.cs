@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using Slipway.Model.Expressions;
 
 namespace Slipway.Model;
 
@@ -29,6 +30,7 @@ public static partial class ApplicationFolder
     private static readonly (string Name, FieldType Type)[] _types =
     [
         ("text", FieldType.Text), ("integer", FieldType.Integer), ("choice", FieldType.Choice), ("reference", FieldType.Reference), ("autoNumber", FieldType.AutoNumber),
+        ("person", FieldType.Person),
     ];
 
     // Strict, or a letter that is broken would be replaced without a word.
@@ -60,6 +62,10 @@ public static partial class ApplicationFolder
         private IReadOnlyList<string> _languages = [];
         private HashSet<string> _entities = [];
         private HashSet<string> _pages = [];
+        private HashSet<string> _workflows = [];
+
+        // The fields of each entity whose file is right. What names one of another would have a second problem for the same mistake.
+        private Dictionary<string, IReadOnlyList<Field>> _fields = [];
 
         // Each field that a "sortedBy" names, and where it does.
         private readonly List<(JsonPlace Place, Model.Field Field)> _sorted = [];
@@ -83,11 +89,15 @@ public static partial class ApplicationFolder
             // From the names of the files, so that a mistake inside one gives no second problem where it is named.
             _entities = NamesIn("entities/");
             _pages = NamesIn("pages/");
-            var application = new Application(name, _languages, timeZone, Files("entities/", Entity), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
+            _workflows = NamesIn("workflows/");
+            var entities = Files("entities/", Entity);
+            _fields = entities.Where(entity => !Problems.Any(problem => problem.File == $"entities/{entity.Key}.json")).ToDictionary(entity => entity.Key, entity => entity.Value.Fields);
+            var application = new Application(
+                name, _languages, timeZone, entities, Files("workflows/", Workflow), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
-                    "An application has no such file. Beside application.json it has .json files in entities, pages, roles and sites, with names such as import-permit.json."));
+                    "An application has no such file. Beside application.json it has .json files in entities, workflows, pages, roles and sites, with names such as import-permit.json."));
             }
 
             foreach (var file in files.Where(file => FileName().Match(file).Groups["name"].Length > LongestName))
@@ -102,6 +112,8 @@ public static partial class ApplicationFolder
                 FindReferencesNotToBeRead(application);
                 FindWrongPagesOfRecords(application);
                 FindSlowOrders(application);
+                FindWrongPlacesOfWorkflows(application);
+                FindFieldsWithoutWorkflow(application);
             }
 
             return application;
@@ -199,13 +211,51 @@ public static partial class ApplicationFolder
             }
         }
 
+        private void FindWrongPlacesOfWorkflows(Application application)
+        {
+            foreach (var (name, page) in application.Pages)
+            {
+                // A page that shows a record has nothing else on it.
+                if (page.Content[0] is SingleRecord part)
+                {
+                    foreach (var (index, workflow) in part.Workflows.Index().Where(workflow => application.Workflows[workflow.Item].Record != part.Of))
+                    {
+                        Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", $"/content/0/workflows/{index}",
+                            $"The workflow \"{workflow}\" is for records of \"{application.Workflows[workflow].Record}\", and this page shows one of \"{part.Of}\"."));
+                    }
+                }
+            }
+
+            foreach (var (name, role) in application.Roles)
+            {
+                foreach (var (index, workflow) in role.Workflows.Index().Where(workflow => !application.May([name], RecordAction.Read, application.Workflows[workflow.Item].Record)))
+                {
+                    Problems.Add(new Problem(ProblemCode.Value, $"roles/{name}.json", $"/workflows/{index}",
+                        $"The workflow \"{workflow}\" is for records of \"{application.Workflows[workflow].Record}\", and this role may not read them. Let it read them too."));
+                }
+            }
+        }
+
+        private void FindFieldsWithoutWorkflow(Application application)
+        {
+            var given = application.Workflows.Values.SelectMany(workflow => workflow.Asks.Select(ask => ask.Field).Concat(workflow.Writes.Keys).Select(field => (workflow.Record, field))).ToHashSet();
+            foreach (var (name, entity) in application.Entities)
+            {
+                foreach (var (index, field) in entity.Fields.Index().Where(field => field.Item.WorkflowOnly && !given.Contains((name, field.Item.Name))))
+                {
+                    Problems.Add(new Problem(ProblemCode.Value, $"entities/{name}.json", $"/fields/{index}",
+                        $"Only workflows give \"{field.Name}\" a value, and there is none that asks for it or writes it."));
+                }
+            }
+        }
+
         private static bool ShowsRecord(Application application, string page) => application.Pages[page].Content[0] is SingleRecord;
 
         private static IEnumerable<string> ReferredTo(Entity entity) =>
             entity.Fields.Concat(entity.Rows.SelectMany(rows => rows.Fields)).Select(field => field.To).OfType<string>().Distinct();
 
         private static bool IsKnown(string file) =>
-            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "pages/" or "roles/" or "sites/";
+            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "workflows/" or "pages/" or "roles/" or "sites/";
 
         private HashSet<string> NamesIn(string within) =>
             [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == within).Select(match => match.Groups["name"].Value)];
@@ -250,12 +300,19 @@ public static partial class ApplicationFolder
             var before = Problems.Count;
             var fields = entity.Required("fields", fields => fields.List(field => Field(field, names, ofRows: false)), []);
             var sound = Problems.Count == before;
+            var sortable = fields.Where(field => field.Type != FieldType.Person).Take(1).Select(field => field.Name).ToList();
+            if (sound && sortable.Count == 0)
+            {
+                file.Say(ProblemCode.Value, "One field here has to be something else than a person, or nothing says in which order the records are listed.");
+            }
+
             return new Entity(
                 label,
                 fields,
                 entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []),
-                entity.Optional("sortedBy", sortedBy => SortedBy(sortedBy, fields, sound), [.. fields.Take(1).Select(field => field.Name)]),
-                entity.Optional("rows", rows => rows.List(kind => Rows(kind, names)), []));
+                entity.Optional("sortedBy", sortedBy => SortedBy(sortedBy, fields, sound), sortable),
+                entity.Optional("rows", rows => rows.List(kind => Rows(kind, names)), []),
+                entity.Optional("updateWhen", condition => sound ? Condition(condition, fields) : null, null));
         });
 
         /// <param name="names">Those of the fields of the entity and of its other rows.</param>
@@ -275,9 +332,9 @@ public static partial class ApplicationFolder
             var names = place.Set(one =>
             {
                 var name = one.Text();
-                if (name.Length > 0 && !fields.Any(field => field.Name == name && field.Type is FieldType.Text or FieldType.AutoNumber))
+                if (name.Length > 0 && !fields.Any(field => field.Name == name && field is { Type: FieldType.Text, Multiline: false } or { Type: FieldType.AutoNumber }))
                 {
-                    one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here that is a text or a number that Slipway gives.");
+                    one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here that is a text of one line or a number that Slipway gives.");
                 }
 
                 return name;
@@ -298,6 +355,10 @@ public static partial class ApplicationFolder
             if (name.Length > 0 && field is null)
             {
                 one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here.");
+            }
+            else if (field is { Type: FieldType.Person })
+            {
+                one.Say(ProblemCode.Value, "Records cannot be sorted by a person.");
             }
             else if (sound && field is not null && !Model.Field.FitInIndex([field]))
             {
@@ -328,7 +389,11 @@ public static partial class ApplicationFolder
                 Of(FieldType.Integer, "max", max => max.Whole(), null, needed: true),
                 Of(FieldType.Choice, "choices", Choices, [], needed: true),
                 Of<string?>(FieldType.Reference, "to", EntityOf, null, needed: true),
-                Of(FieldType.AutoNumber, "format", Format, null, needed: true));
+                Of(FieldType.AutoNumber, "format", Format, null, needed: true),
+                Of(FieldType.Text, "multiline", multiline => multiline.YesOrNo(), false, needed: false),
+                Rule("workflowOnly"),
+                Of(FieldType.Choice, "default", begins => begins.Text(), (string?)null, needed: false));
+            FindWrongWayToGetValue(place, field, ofRows);
             if (type == FieldType.Text && field.Unique && field.MaxLength is null or > Model.Field.LongestInIndex)
             {
                 place.Say(ProblemCode.Value, $"A text that is unique needs a \"maxLength\" of at most {Model.Field.LongestInIndex}.");
@@ -368,6 +433,31 @@ public static partial class ApplicationFolder
                 }, otherwise);
             }
         });
+
+        private static void FindWrongWayToGetValue(JsonPlace place, Field field, bool ofRows)
+        {
+            if (field.Default is { Length: > 0 } begins && field.Choices.Count > 0 && !field.Choices.Any(choice => choice.Name == begins))
+            {
+                place.Say(ProblemCode.Unknown, $"The \"default\" here is \"{begins}\", which is none of the choices.");
+            }
+
+            if (ofRows && (field.WorkflowOnly || field.Type == FieldType.Person))
+            {
+                place.Say(ProblemCode.Value, "Only workflows would write this, and none writes rows.");
+            }
+            else if (field.WorkflowOnly && field is { Required: true, Default: null })
+            {
+                place.Say(ProblemCode.Value, "Nobody could add a record: this has to have a value, and only workflows give one. Let it begin with a \"default\", which a choice can have, or leave out \"required\".");
+            }
+            else if (!field.WorkflowOnly && field.Default is not null)
+            {
+                place.Say(ProblemCode.Value, "Only a field that has \"workflowOnly\" begins with a \"default\". The others are entered.");
+            }
+            else if (field is { Type: FieldType.Person, WorkflowOnly: false })
+            {
+                place.Say(ProblemCode.Value, "Nobody enters a person. Say \"workflowOnly\": true here, and let a workflow write currentUser().");
+            }
+        }
 
         private static NumberFormat? Format(JsonPlace place)
         {
@@ -448,7 +538,7 @@ public static partial class ApplicationFolder
             var actions = part.Optional("actions", actions => actions.Set(action => action.OneOf(("create", RecordAction.Create), ("update", RecordAction.Update))), []);
             if (isRecord)
             {
-                return new SingleRecord(of, actions);
+                return new SingleRecord(of, actions, part.Optional("workflows", workflows => workflows.Set(WorkflowOf), []));
             }
 
             var opens = part.Optional<string?>("opens", PageOf, null);
@@ -457,12 +547,129 @@ public static partial class ApplicationFolder
                 place.Say(ProblemCode.Value, "A table that opens a page has no \"actions\". Those of that page count.");
             }
 
-            return new Table(of, actions, opens);
+            var all = _fields.GetValueOrDefault(of);
+            var fields = part.Optional("fields", fields => fields.Set(field => FieldOf(field, all)), [.. (all ?? []).Select(field => field.Name)]);
+            return new Table(of, actions, opens, fields);
         });
+
+        private Workflow Workflow(JsonPlace file) => file.Object(workflow =>
+        {
+            var label = workflow.Required("label", Label, _noLabel);
+            var record = workflow.Required("record", EntityOf, "");
+            var fields = _fields.GetValueOrDefault(record);
+            var requires = workflow.Required("requires", condition => Condition(condition, fields), null);
+            var given = new HashSet<string>();
+            var asks = workflow.Optional("asks", asks => asks.List(ask => ask.Object(one => new Ask(
+                one.Required("field", field => Asked(field, fields, given), ""),
+                one.Optional("required", required => required.YesOrNo(), false)))), []);
+            var writes = workflow.Optional("writes", writes => writes.Map((name, value) => Written(name, value, fields, given)), new Dictionary<string, Expression?>());
+            if (asks.Count == 0 && writes.Count == 0)
+            {
+                file.Say(ProblemCode.Missing, "This workflow does nothing. Say what it \"asks\" for, what it \"writes\", or both.");
+            }
+
+            // Nobody gets to see it when something is missing in it.
+            return new Workflow(label, record, requires!, asks, writes.ToDictionary(write => write.Key, write => write.Value!));
+        });
+
+        private static string Asked(JsonPlace place, IReadOnlyList<Field>? fields, HashSet<string> given)
+        {
+            var name = FieldOf(place, fields);
+            switch (fields?.FirstOrDefault(field => field.Name == name))
+            {
+                case { Type: FieldType.AutoNumber }:
+                    place.Say(ProblemCode.Value, $"Slipway gives \"{name}\" itself, so nobody is asked for it.");
+                    break;
+                case { Type: FieldType.Person }:
+                    place.Say(ProblemCode.Value, $"Nobody enters a person. Let the workflow write currentUser() in \"{name}\".");
+                    break;
+                case not null when !given.Add(name):
+                    place.Say(ProblemCode.Twice, $"This workflow asks for \"{name}\" already.");
+                    break;
+            }
+
+            return name;
+        }
+
+        private static Expression? Written(string name, JsonPlace place, IReadOnlyList<Field>? fields, HashSet<string> given)
+        {
+            var text = place.Text();
+            if (fields is null)
+            {
+                return null;
+            }
+
+            switch (fields.FirstOrDefault(field => field.Name == name))
+            {
+                case null:
+                    place.Say(ProblemCode.Unknown, $"There is no field \"{name}\" in the record.");
+                    return null;
+                case { Type: FieldType.AutoNumber }:
+                    place.Say(ProblemCode.Value, $"Slipway gives \"{name}\" itself, once and for good.");
+                    return null;
+                case { Unique: true }:
+                    place.Say(ProblemCode.Value, $"\"{name}\" is unique, and this could be what another record has. Only people can enter another one then, so ask for it.");
+                    return null;
+                case not null when !given.Add(name):
+                    place.Say(ProblemCode.Twice, $"This workflow asks for \"{name}\" already, and cannot write something else there.");
+                    return null;
+                case var field:
+                    return Expression(place, text, () => Expressions.Expression.Value(text, fields, field));
+            }
+        }
+
+        /// <param name="fields">Those that it can name, or null when they are not known, and nothing can be said about it.</param>
+        private static Expression? Condition(JsonPlace place, IReadOnlyList<Field>? fields)
+        {
+            var text = place.Text();
+            return fields is null ? null : Expression(place, text, () => Expressions.Expression.Condition(text, fields));
+        }
+
+        private static Expression? Expression(JsonPlace place, string text, Func<Expression> read)
+        {
+            if (text.Length == 0)
+            {
+                return null;
+            }
+
+            try
+            {
+                return read();
+            }
+            catch (ExpressionException problem)
+            {
+                place.Say(problem.Code, $"{problem.Message} That is at character {problem.At + 1}.");
+                return null;
+            }
+        }
+
+        /// <param name="fields">Those of the entity, or null when they are not known.</param>
+        private static string FieldOf(JsonPlace place, IReadOnlyList<Field>? fields)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && fields?.Any(field => field.Name == name) == false)
+            {
+                place.Say(ProblemCode.Unknown, $"There is no field \"{name}\" in the record.");
+            }
+
+            return name;
+        }
+
+        private string WorkflowOf(JsonPlace place)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && !_workflows.Contains(name))
+            {
+                place.Say(ProblemCode.Unknown, $"There is no workflow \"{name}\". It would be the file workflows/{name}.json.");
+            }
+
+            return name;
+        }
 
         private Role Role(JsonPlace file) => file.Object(role => new Role(role.Required("records", records => records.List(record => record.Object(grant => new Grant(
             grant.Required("entity", EntityOf, ""),
-            grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), [])))), [])));
+            grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), [])))), []),
+            role.Optional("workflows", workflows => workflows.Set(WorkflowOf), [])));
 
         private Site Site(JsonPlace file) => file.Object(site => new Site(
             site.Required("label", Label, _noLabel),

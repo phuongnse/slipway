@@ -40,11 +40,24 @@ internal enum Show
 
 /// <param name="Entity">Whose records it shows.</param>
 /// <param name="SortedBy">The fields by which a table can be sorted. It opens in the order of the first.</param>
-/// <param name="Fields">The columns of a table. A form asks for all but the numbers that Slipway gives.</param>
+/// <param name="Fields">All that a record has.</param>
+/// <param name="Columns">The names of the fields that a table shows, in their order. None for a record.</param>
 /// <param name="Rows">The kinds of rows that a record has. A table does not show them.</param>
 /// <param name="Opens">The page on which records of the table are shown, added and changed, or null when the table does that itself.</param>
+/// <param name="MayUpdate">Whether the person may update records there at all. Each record says whether it can be updated now.</param>
+/// <param name="Workflows">Those that the person may run there at all, in the order of their buttons. Each record says which of them it is ready for.</param>
 internal sealed record PartView(
-    Show Show, string Entity, string Label, IReadOnlyList<string> SortedBy, IReadOnlyList<FieldView> Fields, IReadOnlyList<RowsView> Rows, string? Opens, bool MayCreate, bool MayUpdate)
+    Show Show,
+    string Entity,
+    string Label,
+    IReadOnlyList<string> SortedBy,
+    IReadOnlyList<FieldView> Fields,
+    IReadOnlyList<string> Columns,
+    IReadOnlyList<RowsView> Rows,
+    string? Opens,
+    bool MayCreate,
+    bool MayUpdate,
+    IReadOnlyList<WorkflowView> Workflows)
 {
     public static PartView Of(Application application, Part part, IReadOnlyList<string> roles, string language)
     {
@@ -57,31 +70,46 @@ internal sealed record PartView(
             entity.Label[language],
             entity.SortedBy,
             [.. entity.Fields.Select(field => FieldView.Of(field, language))],
+            table?.Fields ?? [],
             [.. entity.Rows.Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
             table?.Opens,
             May(RecordAction.Create),
-            May(RecordAction.Update));
+            May(RecordAction.Update),
+            [.. ((part as SingleRecord)?.Workflows ?? []).Where(name => application.MayRun(roles, name)).Select(name => WorkflowView.Of(name, application.Workflows[name], entity, language))]);
 
         bool May(RecordAction action) => actions.Contains(action) && application.May(roles, action, part.Of);
     }
+}
+
+/// <param name="Label">What its button says.</param>
+/// <param name="Asks">The fields that somebody enters for it, each as it is asked for here.</param>
+internal sealed record WorkflowView(string Name, string Label, IReadOnlyList<FieldView> Asks)
+{
+    public static WorkflowView Of(string name, Workflow workflow, Entity entity, string language) => new(name, workflow.Label[language], [.. workflow.Asks.Select(ask =>
+        FieldView.Of(entity.Fields.Single(field => field.Name == ask.Field), language) is var field ? field with { Entered = true, Required = field.Required || ask.Required } : field)]);
 }
 
 /// <param name="Required">Whether a record needs at least one.</param>
 /// <param name="Most">How many a record can have.</param>
 internal sealed record RowsView(string Name, string Label, IReadOnlyList<FieldView> Fields, bool Required, int Most);
 
+/// <param name="Entered">Whether a form asks for it.</param>
+/// <param name="Multiline">Whether it is a text that can have more than one line.</param>
 /// <param name="Min">The smallest whole number that it can be, or null when it is none.</param>
 /// <param name="Max">The largest.</param>
 /// <param name="Choices">In the order in which a form offers them, and none when it is no choice.</param>
 /// <param name="To">The entity among whose records a form searches, or null when it is no reference.</param>
-internal sealed record FieldView(string Name, string Label, FieldType Type, bool Required, int? MaxLength, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
+internal sealed record FieldView(
+    string Name, string Label, FieldType Type, bool Entered, bool Required, int? MaxLength, bool Multiline, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
 {
     public static FieldView Of(Field field, string language) => new(
         field.Name,
         field.Label[language],
         field.Type,
+        field.IsEntered,
         field.Required,
         field.MaxLength,
+        field.Multiline,
         field.Min,
         field.Max,
         [.. field.Choices.Select(choice => new ChoiceView(choice.Name, choice.Label[language]))],

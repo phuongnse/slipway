@@ -30,7 +30,7 @@ dotnet run --project src/Server -- give programme-keeper programme-keeper
 
 The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with their roles.
 
-The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: choose a company, a programme and the products by typing a part of their names. The lists of programmes, products and companies they may only look at.
+The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: choose a company, a programme and the products by typing a part of their names. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
 
 The page speaks Vietnamese or English, as your browser asks.
 

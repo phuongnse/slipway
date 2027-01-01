@@ -10,6 +10,9 @@ namespace Slipway.Server.Data;
 /// </summary>
 public sealed class People
 {
+    /// <summary>The table of the people. It has an id and a name for each, and nobody is ever taken out of it.</summary>
+    internal const string Table = "slipway.person";
+
     /// <summary>What makes the tables. They lie beside those of the applications, whose schemas all begin with "app-".</summary>
     internal static readonly IReadOnlyList<string> Tables =
     [

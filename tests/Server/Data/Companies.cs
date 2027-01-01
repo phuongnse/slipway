@@ -25,12 +25,13 @@ internal static class Companies
         "companies",
         ["en"],
         TimeZoneInfo.Utc,
-        new Dictionary<string, Entity> { ["company"] = new(Label, fields, [], [.. fields.Select(field => field.Name)], []) },
+        new Dictionary<string, Entity> { ["company"] = new(Label, fields, [], [.. fields.Select(field => field.Name)], [], null) },
+        new Dictionary<string, Workflow>(),
         new Dictionary<string, Page>(),
         new Dictionary<string, Role>
         {
-            ["reader"] = new([new Grant("company", [RecordAction.Read])]),
-            ["writer"] = new([new Grant("company", [RecordAction.Create]), new Grant("company", [RecordAction.Update])]),
+            ["reader"] = new([new Grant("company", [RecordAction.Read])], []),
+            ["writer"] = new([new Grant("company", [RecordAction.Create]), new Grant("company", [RecordAction.Update])], []),
         },
         new Dictionary<string, Site>());
 
@@ -41,7 +42,7 @@ internal static class Companies
         return application with
         {
             Entities = new Dictionary<string, Entity> { ["company"] = application.Entities["company"] with { ShownBy = shownBy }, ["permit"] = With(permit).Entities["company"] },
-            Roles = application.Roles.ToDictionary(role => role.Key, role => new Role([.. role.Value.Records, .. role.Value.Records.Select(grant => grant with { Entity = "permit" })])),
+            Roles = application.Roles.ToDictionary(role => role.Key, role => new Role([.. role.Value.Records, .. role.Value.Records.Select(grant => grant with { Entity = "permit" })], [])),
         };
     }
 

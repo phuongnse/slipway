@@ -71,6 +71,9 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
         });
     }
 
+    /// <summary>Reads an object whose properties have names that the application itself gives.</summary>
+    public IReadOnlyDictionary<string, T> Map<T>(Func<string, JsonPlace, T> read) => Object(properties => properties.All(read));
+
     public string Text()
     {
         var text = Written();
@@ -183,6 +186,12 @@ internal sealed class JsonPlace(JsonElement value, string file, string place, Li
         {
             _asked.Add(name);
             return all.TryGetValue(name, out var found) ? read(found) : otherwise;
+        }
+
+        public IReadOnlyDictionary<string, T> All<T>(Func<string, JsonPlace, T> read)
+        {
+            _asked.UnionWith(all.Keys);
+            return all.ToDictionary(property => property.Key, property => read(property.Key, property.Value));
         }
 
         public void RefuseOthers()
