@@ -7,14 +7,15 @@ namespace Slipway.Server;
 /// A site as one person sees it, in one language. The browser draws just this: what the person may not see or do is not
 /// in it. That spares them buttons that would be refused. It protects nothing, which the records do themselves.
 /// </summary>
+/// <param name="TimeZone">That of the application, such as Asia/Ho_Chi_Minh. Times are shown as they are there.</param>
 /// <param name="Color">The main colour, or null when the site has none of its own. White text on it can be read, and so can text of this colour on white.</param>
 /// <param name="Pages">In the order of the menu, and none when the person has no use of the site.</param>
 /// <param name="RecordPages">Those that show one record each, which the tables open. They are in no menu.</param>
-internal sealed record SiteView(string Label, string Language, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages)
+internal sealed record SiteView(string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages)
 {
     public static SiteView Of(Application application, Site site, IReadOnlyList<string> roles, string language)
     {
-        return new(site.Label[language], language, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)));
+        return new(site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)));
 
         PageView[] Of(IEnumerable<string> pages) =>
         [
@@ -38,11 +39,12 @@ internal enum Show
 }
 
 /// <param name="Entity">Whose records it shows.</param>
+/// <param name="SortedBy">The fields by which a table can be sorted. It opens in the order of the first.</param>
 /// <param name="Fields">The columns of a table. A form asks for all but the numbers that Slipway gives.</param>
 /// <param name="Rows">The kinds of rows that a record has. A table does not show them.</param>
 /// <param name="Opens">The page on which records of the table are shown, added and changed, or null when the table does that itself.</param>
 internal sealed record PartView(
-    Show Show, string Entity, string Label, IReadOnlyList<FieldView> Fields, IReadOnlyList<RowsView> Rows, string? Opens, bool MayCreate, bool MayUpdate)
+    Show Show, string Entity, string Label, IReadOnlyList<string> SortedBy, IReadOnlyList<FieldView> Fields, IReadOnlyList<RowsView> Rows, string? Opens, bool MayCreate, bool MayUpdate)
 {
     public static PartView Of(Application application, Part part, IReadOnlyList<string> roles, string language)
     {
@@ -53,6 +55,7 @@ internal sealed record PartView(
             table is null ? Show.Record : Show.Table,
             part.Of,
             entity.Label[language],
+            entity.SortedBy,
             [.. entity.Fields.Select(field => FieldView.Of(field, language))],
             [.. entity.Rows.Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
             table?.Opens,

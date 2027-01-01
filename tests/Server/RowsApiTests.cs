@@ -46,6 +46,36 @@ public sealed class RowsApiTests : IAsyncLifetime
         (status, var changed) = await SendAsync(HttpMethod.Patch, $"{Records}/{id}", $$"""{ "version": 1, "values": {}, "rows": { "lines": [{ "id": "{{row}}", "values": { "company": "{{company}}", "days": "8" } }] } }""");
         Assert.Equal((HttpStatusCode.OK, 2), (status, changed.GetProperty("version").GetInt32()));
         Assert.Equal(["C1 8"], await Permits.RowsAsync(_slipway));
+
+        // The moment is the only thing that is not known here.
+        await _slipway.RunSqlAsync("UPDATE slipway.history SET at = '2026-03-01T20:30:00Z'");
+        Assert.Equal(
+            $$$$$"""{"entries":[{"version":2,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":false,"fields":{},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"changed","changes":{"days":{"old":"7","new":"8"}},"unchanged":{"company":"{{{{{company}}}}}"}}]}},"""
+            + $$$$$"""{"version":1,"person":"officer","at":"2026-03-01T20:30:00+00:00","added":true,"fields":{"number":{"old":null,"new":"GP-001"}},"rows":{"lines":[{"row":"{{{{{row}}}}}","was":"added","changes":{"company":{"old":null,"new":"{{{{{company}}}}}"},"days":{"old":null,"new":"7"}},"unchanged":{}}]}}],"""
+            + $$$"""
+              "references":{"{{{company}}}":"C1"},"total":2,"pageSize":20}
+              """,
+            await _officer.Http.GetStringAsync($"{Records}/{id}/history", Cancel));
+    }
+
+    [Fact]
+    public async Task The_history_of_a_record_is_for_those_who_may_read_it_and_changed_by_nobody()
+    {
+        var permit = await Permits.AddAsync(_slipway, "C1");
+        using var stranger = await _slipway.SignedInAsync("programme-keeper");
+
+        Assert.Equal(HttpStatusCode.Forbidden, await StatusAsync(stranger, HttpMethod.Get, $"{permit}/history"));
+        Assert.Equal(HttpStatusCode.OK, await StatusAsync(_officer, HttpMethod.Get, $"{permit}/history?page=1"));
+        Assert.Equal(HttpStatusCode.BadRequest, await StatusAsync(_officer, HttpMethod.Get, $"{permit}/history?page=-1"));
+        Assert.Equal(HttpStatusCode.NotFound, await StatusAsync(_officer, HttpMethod.Get, $"{Guid.NewGuid()}/history"));
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, await StatusAsync(_officer, HttpMethod.Delete, $"{permit}/history"));
+
+        static async Task<HttpStatusCode> StatusAsync(Browser browser, HttpMethod method, string record)
+        {
+            using var request = new HttpRequestMessage(method, $"{Records}/{record}");
+            using var answer = await browser.Http.SendAsync(request, Cancel);
+            return answer.StatusCode;
+        }
     }
 
     [Fact]

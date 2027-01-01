@@ -20,9 +20,6 @@ public static partial class ApplicationFolder
     // Their table is called after the entity and them, with a dot between.
     private const int LongestRowsName = 20;
 
-    // PostgreSQL keeps the values of a unique field in an index, where one has at most some 2,700 bytes.
-    private const int LongestUnique = 500;
-
     // What WCAG 2 asks for normal text at level AA.
     private const double LeastContrast = 4.5;
 
@@ -98,7 +95,7 @@ public static partial class ApplicationFolder
             if (Problems.Count == 0)
             {
                 // Only now, since what is missing or misspelt would make references seem wrong that are not.
-                FindReferencesWithoutName(application);
+                FindRecordsWithoutName(application);
                 FindReferencesNotToBeRead(application);
                 FindWrongPagesOfRecords(application);
             }
@@ -106,12 +103,23 @@ public static partial class ApplicationFolder
             return application;
         }
 
-        private void FindReferencesWithoutName(Application application)
+        private void FindRecordsWithoutName(Application application)
         {
-            foreach (var name in application.Entities.Values.SelectMany(ReferredTo).Distinct().Where(name => application.Entities[name].ShownBy.Count == 0))
+            var referredTo = application.Entities.Values.SelectMany(ReferredTo).ToHashSet();
+            foreach (var name in application.Entities.Where(entity => entity.Value.ShownBy.Count == 0).Select(entity => entity.Key))
             {
-                Problems.Add(new Problem(ProblemCode.Missing, $"entities/{name}.json", "",
-                    "\"shownBy\" is missing here. Other records refer to these, and people have to know them there. It lists the fields to show, such as [\"code\", \"name\"]."));
+                var reasons = application.Pages.Where(page => page.Value.Content[0] is SingleRecord record && record.Of == name)
+                    .Select(page => $"The page \"{page.Key}\" shows one of these records, and needs a title.").ToList();
+                if (referredTo.Contains(name))
+                {
+                    reasons.Insert(0, "Other records refer to these, and people have to know them there.");
+                }
+
+                if (reasons.Count > 0)
+                {
+                    Problems.Add(new Problem(ProblemCode.Missing, $"entities/{name}.json", "",
+                        $"\"shownBy\" is missing here. {string.Join(' ', reasons)} It lists the fields to show, such as [\"code\", \"name\"]."));
+                }
             }
         }
 
@@ -164,19 +172,9 @@ public static partial class ApplicationFolder
             }
 
             var opened = application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().Select(table => table.Opens).ToHashSet();
-            foreach (var name in application.Pages.Keys.Where(name => ShowsRecord(application, name)))
+            foreach (var name in application.Pages.Keys.Where(name => ShowsRecord(application, name) && !opened.Contains(name)))
             {
-                if (!opened.Contains(name))
-                {
-                    Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "", $"Nobody gets to this page. A table opens it with \"opens\": \"{name}\"."));
-                }
-
-                var entity = application.Pages[name].Content[0].Of;
-                if (application.Entities[entity].ShownBy.Count == 0)
-                {
-                    Problems.Add(new Problem(ProblemCode.Missing, $"entities/{entity}.json", "",
-                        $"\"shownBy\" is missing here. The page \"{name}\" shows one of these records, and needs a title. It lists the fields to show, such as [\"code\", \"name\"]."));
-                }
+                Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "", $"Nobody gets to this page. A table opens it with \"opens\": \"{name}\"."));
             }
         }
 
@@ -228,11 +226,14 @@ public static partial class ApplicationFolder
         {
             var names = new HashSet<string>();
             var label = entity.Required("label", Label, _noLabel);
+            var before = Problems.Count;
             var fields = entity.Required("fields", fields => fields.List(field => Field(field, names, ofRows: false)), []);
+            var sound = Problems.Count == before;
             return new Entity(
                 label,
                 fields,
                 entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []),
+                entity.Optional("sortedBy", sortedBy => SortedBy(sortedBy, fields, sound), [.. fields.Take(1).Select(field => field.Name)]),
                 entity.Optional("rows", rows => rows.List(kind => Rows(kind, names)), []));
         });
 
@@ -268,6 +269,23 @@ public static partial class ApplicationFolder
             return names;
         }
 
+        /// <param name="sound">Whether nothing is wrong with the fields. What is would be told a second time here.</param>
+        private static IReadOnlyList<string> SortedBy(JsonPlace place, IReadOnlyList<Field> fields, bool sound) => place.Set(one =>
+        {
+            var name = one.Text();
+            var field = fields.FirstOrDefault(field => field.Name == name);
+            if (name.Length > 0 && field is null)
+            {
+                one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here.");
+            }
+            else if (sound && field is { Type: FieldType.Text, MaxLength: null or > Model.Field.LongestInIndex })
+            {
+                one.Say(ProblemCode.Value, $"Records can be sorted by \"{name}\" only when it has a \"maxLength\" of at most {Model.Field.LongestInIndex}.");
+            }
+
+            return name;
+        });
+
         private Field Field(JsonPlace place, HashSet<string> names, bool ofRows) => place.Object(properties =>
         {
             var name = properties.Required("name", name => FieldName(name, names), "");
@@ -285,9 +303,9 @@ public static partial class ApplicationFolder
                 Of(FieldType.Choice, "choices", Choices, [], needed: true),
                 Of<string?>(FieldType.Reference, "to", EntityOf, null, needed: true),
                 Of(FieldType.AutoNumber, "format", Format, null, needed: true));
-            if (type == FieldType.Text && field.Unique && field.MaxLength is null or > LongestUnique)
+            if (type == FieldType.Text && field.Unique && field.MaxLength is null or > Model.Field.LongestInIndex)
             {
-                place.Say(ProblemCode.Value, $"A text that is unique needs a \"maxLength\" of at most {LongestUnique}.");
+                place.Say(ProblemCode.Value, $"A text that is unique needs a \"maxLength\" of at most {Model.Field.LongestInIndex}.");
             }
 
             if (field.Min > field.Max)
@@ -296,7 +314,7 @@ public static partial class ApplicationFolder
             }
 
             // No number is that long, but a text could be that was entered before the field had this type.
-            return type == FieldType.AutoNumber ? field with { MaxLength = LongestUnique } : field;
+            return type == FieldType.AutoNumber ? field with { MaxLength = Model.Field.LongestInIndex } : field;
 
             bool Rule(string property) => properties.Optional(property, found =>
             {

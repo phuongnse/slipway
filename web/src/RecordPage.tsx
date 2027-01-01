@@ -3,6 +3,7 @@ import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { recordsOf, type Records } from './api'
 import { NoPage, Problem } from './Problem'
 import { focusFirst, RecordForm, type Entry } from './RecordForm'
+import { RecordHistory } from './RecordHistory'
 import type { PartView, ShownRecord, ShownRow } from './server'
 import { alignOf, shown } from './shown'
 import { useLoaded } from './useLoaded'
@@ -13,6 +14,7 @@ export function RecordPage({
   part,
   application,
   site,
+  timeZone,
   address,
   list,
   id,
@@ -22,6 +24,8 @@ export function RecordPage({
   application: string
   /** What the site is called. */
   site: string
+  /** In which times are shown. */
+  timeZone: string
   /** That of this page, without the record. */
   address: string
   /** The address of the page with the table that opens this one. */
@@ -55,7 +59,7 @@ export function RecordPage({
   }
 
   return record && !change ? (
-    <Details part={part} record={record} address={address} />
+    <Details part={part} records={records} record={record} timeZone={timeZone} address={address} />
   ) : (
     <Editor
       part={part}
@@ -68,7 +72,19 @@ export function RecordPage({
   )
 }
 
-function Details({ part, record, address }: { part: PartView; record: ShownRecord; address: string }) {
+function Details({
+  part,
+  records,
+  record,
+  timeZone,
+  address,
+}: {
+  part: PartView
+  records: Records
+  record: ShownRecord
+  timeZone: string
+  address: string
+}) {
   const words = useWords()
   return (
     <>
@@ -101,6 +117,7 @@ function Details({ part, record, address }: { part: PartView; record: ShownRecor
             }))}
           />
         ))}
+        <RecordHistory part={part} records={records} id={record.id} timeZone={timeZone} />
       </Flex>
     </>
   )

@@ -1,6 +1,6 @@
 import { Button, Flex, Form, Table, Typography } from 'antd'
-import { useEffect, useRef, useState } from 'react'
-import { FieldInput, type Path, type Shared } from './FieldInput'
+import { useContext, useEffect, useMemo, useRef, useState } from 'react'
+import { FieldInput, SharedContext, type Path } from './FieldInput'
 import { markAfter } from './Look'
 import type { RowsView } from './server'
 import { useWords } from './words'
@@ -14,11 +14,18 @@ export const emptyRow = ({ fields }: RowsView): RowEntry => ({
 
 export const pathOf = (kind: RowsView, row: number, field: string): Path => ['rows', kind.name, row, 'values', field]
 
+// A row as Form.List gives it: a key for good, and its place among the others, which is all that its cells say of it.
+// What is entered in them is drawn by each field itself. So with hundreds of rows, one that is added leaves the others be.
+type Place = { key: number; name: number }
+const shouldCellUpdate = (now: Place, before: Place) => now.name !== before.name
+
 /** Asks for the rows of one kind. */
-export function RowsInput({ kind, shared }: { kind: RowsView; shared: Shared }) {
+export function RowsInput({ kind }: { kind: RowsView }) {
   const words = useWords()
+  const { changed } = useContext(SharedContext)
   const form = Form.useFormInstance()
-  const list = ['rows', kind.name]
+  // The same one each time: with another, Form.List draws every field in it again.
+  const list = useMemo(() => ['rows', kind.name], [kind])
   const addButton = useRef<HTMLButtonElement>(null)
   // The row that was added last. It is there only once this is drawn.
   const [added, setAdded] = useState<{ index: number }>()
@@ -34,7 +41,7 @@ export function RowsInput({ kind, shared }: { kind: RowsView; shared: Shared }) 
         <Flex vertical gap="small" align="start">
           <Typography.Text strong>{markAfter(kind.label, kind)}</Typography.Text>
           {rows.length > 0 && (
-            <Table
+            <Table<Place>
               aria-label={kind.label}
               style={{ width: '100%' }}
               scroll={{ x: true }}
@@ -46,27 +53,28 @@ export function RowsInput({ kind, shared }: { kind: RowsView; shared: Shared }) 
                   key: field.name,
                   title: markAfter(field.label, field),
                   width: `${90 / kind.fields.length}%`,
+                  shouldCellUpdate,
                   onCell: () => ({ style: { verticalAlign: 'top' } }),
-                  render: (_: unknown, { name }: { name: number }) => (
+                  render: (_: unknown, { name }: Place) => (
                     <FieldInput
                       field={field}
                       path={pathOf(kind, name, field.name)}
                       name={[name, 'values', field.name]}
                       row={words.inRow(field.label, name + 1)}
-                      shared={shared}
                     />
                   ),
                 })),
                 {
                   key: ' remove',
                   align: 'end' as const,
+                  shouldCellUpdate,
                   onCell: () => ({ style: { verticalAlign: 'top' } }),
-                  render: (_: unknown, { name }: { name: number }) => (
+                  render: (_: unknown, { name }: Place) => (
                     <Button
                       aria-label={words.inRow(words.removeRow, name + 1)}
                       onClick={() => {
                         remove(name)
-                        shared.changed(list)
+                        changed(list)
                         // This button is gone then, and with it the place from where a key goes on.
                         addButton.current?.focus()
                       }}
@@ -83,7 +91,7 @@ export function RowsInput({ kind, shared }: { kind: RowsView; shared: Shared }) 
             ref={addButton}
             onClick={() => {
               add(emptyRow(kind))
-              shared.changed(list)
+              changed(list)
               setAdded({ index: rows.length })
             }}
           >

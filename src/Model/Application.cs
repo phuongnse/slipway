@@ -32,9 +32,10 @@ public sealed record Application(
 /// The fields by which people know one of its records, where another refers to it and as the title of its page. None when
 /// neither is so.
 /// </param>
+/// <param name="SortedBy">The fields by which its records can be listed in order. A list opens in that of the first.</param>
 /// <param name="Rows">The parts of a record that repeat, such as the products of an order.</param>
 public sealed record Entity(
-    IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy, IReadOnlyList<RowKind> Rows);
+    IReadOnlyDictionary<string, string> Label, IReadOnlyList<Field> Fields, IReadOnlyList<string> ShownBy, IReadOnlyList<string> SortedBy, IReadOnlyList<RowKind> Rows);
 
 /// <summary>
 /// A kind of rows that each record of an entity has. They belong to their record: whoever may see or change that may do
@@ -64,6 +65,12 @@ public sealed record Field(
     string? To = null,
     NumberFormat? Format = null)
 {
+    /// <summary>
+    /// How long the texts can be that PostgreSQL is to find or to sort without reading all of them. It keeps them in an
+    /// index, where an entry has at most some 2,700 bytes.
+    /// </summary>
+    public const int LongestInIndex = 500;
+
     /// <summary>Whether people enter it. What Slipway gives itself nobody enters or changes.</summary>
     public bool IsEntered => Type != FieldType.AutoNumber;
 }

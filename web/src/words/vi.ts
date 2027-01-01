@@ -24,6 +24,13 @@ export const vi: Words = {
   typeToSearch: 'Gõ để tìm',
   searching: 'Đang tìm…',
   nothingFound: 'Không tìm thấy.',
+  history: 'Lịch sử',
+  when: 'Lúc',
+  who: 'Ai',
+  what: 'Nội dung',
+  recordAdded: 'Thêm mới',
+  rowWas: { added: 'thêm dòng', changed: 'sửa dòng', removed: 'xóa dòng' },
+  nothing: 'trống',
   range: (from, to, total) => `${from}–${to} trong ${total}`,
   wrong: {
     unknown: () => 'Mục này không còn nữa. Hãy tải lại trang.',

@@ -15,14 +15,15 @@ public sealed class Records
 {
     public const int PageSize = 50;
 
+    public const int HistoryPageSize = 20;
+
     /// <summary>How many a search gives at most. Whoever does not find theirs among them types more of it.</summary>
     public const int MostFound = 20;
 
     /// <summary>How many rows of one kind a record can have.</summary>
     public const int MostRows = 500;
 
-    // What a query calls the table that it is about.
-    private const string Own = "own";
+    private const string Own = Orders.Own;
 
     // The columns of a record that are no fields.
     private static readonly string[] _keys = [Sql.Id, Sql.Version];
@@ -30,31 +31,42 @@ public sealed class Records
     private readonly Application _application;
     private readonly NpgsqlDataSource _source;
     private readonly Sql _sql;
-    private readonly string _order;
+    private readonly Orders _orders;
+    private readonly string _language;
     private readonly IReadOnlyDictionary<string, string> _unique;
 
-    internal Records(Application application, NpgsqlDataSource source, Sql sql, string order, IReadOnlyDictionary<string, string> unique)
+    /// <param name="language">What PostgreSQL calls the order of texts.</param>
+    /// <param name="unique">The field behind each unique rule, by the name that the rule has in the database.</param>
+    internal Records(Application application, NpgsqlDataSource source, Sql sql, Orders orders, string language, IReadOnlyDictionary<string, string> unique)
     {
         _application = application;
         _sql = sql;
-        _order = order;
+        _orders = orders;
+        _language = language;
         _source = source;
         _unique = unique;
     }
 
     /// <param name="page">Which page, from 0.</param>
-    /// <exception cref="RefusedRecordException">No role allows it, or there is no such field to sort by.</exception>
+    /// <exception cref="RefusedRecordException">No role allows it, or the entity does not say that its records can be sorted by this.</exception>
     public async Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, CancellationToken cancel = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
-        var fields = Allowed(person, RecordAction.Read, entity).Fields;
-        var by = order.By is null ? fields[0] : fields.FirstOrDefault(field => field.Name == order.By)
-            ?? throw new RefusedRecordException(Refusal.Values, [new FieldProblem(order.By, FieldProblemCode.Unknown)]);
+        var (_, fields, _, sortedBy, _) = Allowed(person, RecordAction.Read, entity);
+        var name = order.By ?? sortedBy[0];
+        if (!sortedBy.Contains(name))
+        {
+            throw new RefusedRecordException(Refusal.Values, [new FieldProblem(name, FieldProblemCode.Unknown)]);
+        }
+
+        // First which records are on the page, and then all that is shown of these few.
+        var (from, by) = _orders.Of(entity, fields.Single(field => field.Name == name), order.Descending);
         await using var command = _source.CreateCommand(
             $"""
             SELECT count(*) FROM {_sql.Table(entity)};
             {Select(entity, _keys, fields)}
-            ORDER BY {string.Concat(OrderOf(by).Select(part => $"{part} {(order.Descending ? "DESC" : "ASC")} NULLS LAST, "))}{Own}.{Sql.Id} LIMIT {PageSize} OFFSET {(long)page * PageSize}
+            WHERE {Own}.{Sql.Id} = ANY (ARRAY(SELECT {Own}.{Sql.Id} FROM {from} ORDER BY {by} LIMIT {PageSize} OFFSET {(long)page * PageSize}))
+            ORDER BY {by}
             """);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         await reader.ReadAsync(cancel);
@@ -74,7 +86,7 @@ public sealed class Records
     /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
     public async Task<FullRecord> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default)
     {
-        var (_, fields, shownBy, kinds) = Allowed(person, RecordAction.Read, entity);
+        var (_, fields, shownBy, _, kinds) = Allowed(person, RecordAction.Read, entity);
         await using var connection = await _source.OpenConnectionAsync(cancel);
 
         // All that it reads is as it was at one moment, so the rows are those of this version.
@@ -97,6 +109,40 @@ public sealed class Records
 
         await transaction.CommitAsync(cancel);
         return record with { Rows = rows };
+    }
+
+    /// <summary>Tells what happened to a record. Whoever may see it may see that too.</summary>
+    /// <param name="page">Which page, from 0.</param>
+    /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
+    public async Task<HistoryPage> HistoryAsync(Person person, string entity, Guid id, int page = 0, CancellationToken cancel = default)
+    {
+        var allowed = Allowed(person, RecordAction.Read, entity);
+        await using var connection = await _source.OpenConnectionAsync(cancel);
+        await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Id} = $1", [id], connection);
+        await using (var reader = await command.ExecuteReaderAsync(cancel))
+        {
+            await GoToRecordAsync(reader, cancel);
+        }
+
+        var (entries, total) = await History.ReadAsync(connection, _application.Name, entity, allowed, id, page, HistoryPageSize, cancel);
+        var referred = entries.SelectMany(entry => ReferredTo(allowed.Fields, entry.Fields, null).Concat(
+            allowed.Rows.SelectMany(kind => entry.Rows.GetValueOrDefault(kind.Name, []).SelectMany(row => ReferredTo(kind.Fields, row.Changes, row.Unchanged)))));
+        var references = new Dictionary<string, string>();
+        foreach (var group in referred.Distinct().GroupBy(one => one.To))
+        {
+            await using var ask = Command($"SELECT {Sql.Id}, {TextOf(group.Key, Own)} FROM {_sql.Table(group.Key)} {Own} WHERE {Sql.Id} = ANY ($1)", [group.Select(one => one.Id).ToArray()], connection);
+            await using var reader = await ask.ExecuteReaderAsync(cancel);
+            while (await reader.ReadAsync(cancel))
+            {
+                references[reader.GetGuid(0).ToString()] = reader.GetString(1);
+            }
+        }
+
+        return new HistoryPage(entries, references, total);
+
+        static IEnumerable<(string To, Guid Id)> ReferredTo(IReadOnlyList<Field> fields, IReadOnlyDictionary<string, Change> changes, IReadOnlyDictionary<string, string>? unchanged) =>
+            ReferencesAmong(fields).SelectMany(field => new[] { changes.GetValueOrDefault(field.Name)?.Old, changes.GetValueOrDefault(field.Name)?.New, unchanged?.GetValueOrDefault(field.Name) }
+                .OfType<string>().Select(value => (field.To!, Guid.Parse(value))));
     }
 
     /// <summary>Finds the records that another one could refer to, by what people see of them.</summary>
@@ -122,8 +168,8 @@ public sealed class Records
         var text = TextOf(entity, Own);
         await using var command = Command(
             $"""
-            SELECT {Own}.{Sql.Id}, {text} FROM {_sql.Table(entity)} {Own} WHERE {text} COLLATE "{_order}" ILIKE ALL ($1)
-            ORDER BY {string.Join(", ", ShownIn(entity, Own))}, {Own}.{Sql.Id} LIMIT {MostFound}
+            SELECT {Own}.{Sql.Id}, {text} FROM {_sql.Table(entity)} {Own} WHERE {text} COLLATE "{_language}" ILIKE ALL ($1)
+            ORDER BY {_orders.OfShown(entity)} LIMIT {MostFound}
             """, [words]);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         var found = new List<FoundRecord>();
@@ -139,7 +185,7 @@ public sealed class Records
     public async Task<RecordVersion> CreateAsync(Person person, string entity, EnteredRecord entered, CancellationToken cancel = default)
     {
         var made = new RecordVersion(Guid.CreateVersion7(), 1);
-        var (_, fields, _, kinds) = Allowed(person, RecordAction.Create, entity);
+        var (_, fields, _, _, kinds) = Allowed(person, RecordAction.Create, entity);
         var (values, rows) = await CheckedAsync(entity, made.Id, [.. fields.Where(field => field.IsEntered)], kinds, entered, cancel);
         await using var connection = await _source.OpenConnectionAsync(cancel);
         await using var transaction = await connection.BeginTransactionAsync(cancel);
@@ -242,7 +288,8 @@ public sealed class Records
             else if (Change.Between(old.Values, Entry.TextsOf(values)) is { Count: > 0 } other)
             {
                 written.Add(Update(table, old.Id, [.. other.Keys.Select(field => (Sql.Column(field), values[field]))]));
-                changed.Add(new RowChange(old.Id, RowWas.Changed, other));
+                changed.Add(new RowChange(old.Id, RowWas.Changed, other,
+                    old.Values.Where(value => value.Value is not null && !other.ContainsKey(value.Key)).ToDictionary(value => value.Key, value => value.Value!)));
             }
         }
 
@@ -293,38 +340,16 @@ public sealed class Records
     {
         var references = ReferencesAmong(fields);
         var columns = keys.Concat(fields.Select(field => Sql.Column(field.Name))).Select(column => $"{Own}.{column}")
-            .Concat(references.Select(field => TextOf(field.To!, Joined(field))));
-        var joins = references.Select(field => $" LEFT JOIN {_sql.Table(field.To!)} {Joined(field)} ON {Joined(field)}.{Sql.Id} = {Own}.{Sql.Column(field.Name)}");
+            .Concat(references.Select(field => TextOf(field.To!, Orders.Joined(field))));
+        var joins = references.Select(field => $" LEFT JOIN {_sql.Table(field.To!)} {Orders.Joined(field)} ON {Orders.Joined(field)}.{Sql.Id} = {Own}.{Sql.Column(field.Name)}");
         return $"SELECT {string.Join(", ", last is null ? columns : columns.Append(last))} FROM {_sql.Table(table)} {Own}{string.Concat(joins)}";
     }
 
     private static List<Field> ReferencesAmong(IReadOnlyList<Field> fields) => [.. fields.Where(field => field.Type == FieldType.Reference)];
 
-    /// <summary>What a query calls the table that a field refers to. Two fields can refer to the same one.</summary>
-    private static string Joined(Field field) => $"\"to {field.Name}\"";
-
     /// <summary>What people see of a record where another refers to it.</summary>
     private string TextOf(string entity, string table) =>
         $"concat_ws(' · ', {string.Join(", ", _application.Entities[entity].ShownBy.Select(field => $"{table}.{Sql.Column(field)}"))})";
-
-    /// <summary>The order of what people see of a record where another refers to it.</summary>
-    private IEnumerable<string> ShownIn(string entity, string table) =>
-        _application.Entities[entity].ShownBy.SelectMany(name => OrderOf(_application.Entities[entity].Fields.Single(field => field.Name == name), table));
-
-    /// <summary>Texts as the language has them, whole numbers and the numbers of records by size, choices as the application lists them, and references by what is seen of them.</summary>
-    private IEnumerable<string> OrderOf(Field field, string table = Own)
-    {
-        var column = $"{table}.{Sql.Column(field.Name)}";
-        return field.Type switch
-        {
-            FieldType.Text => [$"{column} COLLATE \"{_order}\""],
-            FieldType.Integer => [column],
-            FieldType.Choice => [$"array_position(ARRAY[{string.Join(", ", field.Choices.Select(choice => $"'{choice.Name}'"))}], {column})"],
-            FieldType.AutoNumber => [$"{column} COLLATE {Counter.Order}"],
-            FieldType.Reference => ShownIn(field.To!, Joined(field)),
-            _ => throw new InvalidOperationException($"Nothing says the order of a field of type {field.Type}."),
-        };
-    }
 
     private static async Task GoToRecordAsync(NpgsqlDataReader reader, CancellationToken cancel)
     {

@@ -183,7 +183,7 @@ public sealed class RowsTests : IAsyncLifetime
         Assert.Equal(
             [
                 $$$$"""{"code": {"new": "P1", "old": null}, "lines": [{"row": "{{{{rows[0].Id}}}}", "was": "added", "changes": {"days": {"new": "1", "old": null}, "company": {"new": "{{{{_a}}}}", "old": null}}}, {"row": "{{{{rows[1].Id}}}}", "was": "added", "changes": {"days": {"new": "2", "old": null}, "company": {"new": "{{{{_b}}}}", "old": null}}}]}""",
-                $$$$"""{"lines": [{"row": "{{{{added.Id}}}}", "was": "added", "changes": {"days": {"new": "3", "old": null}, "company": {"new": "{{{{_c}}}}", "old": null}}}, {"row": "{{{{rows[1].Id}}}}", "was": "changed", "changes": {"days": {"new": "20", "old": "2"}}}, {"row": "{{{{rows[0].Id}}}}", "was": "removed", "changes": {"days": {"new": null, "old": "1"}, "company": {"new": null, "old": "{{{{_a}}}}"}}}]}""",
+                $$$$"""{"lines": [{"row": "{{{{added.Id}}}}", "was": "added", "changes": {"days": {"new": "3", "old": null}, "company": {"new": "{{{{_c}}}}", "old": null}}}, {"row": "{{{{rows[1].Id}}}}", "was": "changed", "changes": {"days": {"new": "20", "old": "2"}}, "unchanged": {"company": "{{{{_b}}}}"}}, {"row": "{{{{rows[0].Id}}}}", "was": "removed", "changes": {"days": {"new": null, "old": "1"}, "company": {"new": null, "old": "{{{{_a}}}}"}}}]}""",
             ],
             await Postgres.ReadAsync(_database, "SELECT changes::text FROM slipway.history WHERE entity = 'permit' ORDER BY version"));
     }

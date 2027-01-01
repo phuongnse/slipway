@@ -117,6 +117,62 @@ public sealed class RowsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task The_page_of_a_record_tells_who_changed_what_and_when()
+    {
+        var permit = await Permits.AddAsync(_slipway, "C1", "C2");
+        await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
+        await officer.Page.GotoAsync($"/permits/office/permit/{permit}/change");
+        await officer.Page.GetByLabel("Note").FillAsync("Urgent");
+        await officer.Page.GetByLabel("Days, row 1").FillAsync("1500");
+        await officer.Button("Remove, row 2").ClickAsync();
+        await officer.Button("Save").ClickAsync();
+        await Expect(Cells(officer)).ToHaveTextAsync(["C1", "1,500"]);
+
+        // It is the next day already in the time zone of the application, which is not that of the browser.
+        await _slipway.RunSqlAsync("UPDATE slipway.history SET at = '2026-03-01T20:30:00Z'");
+        await officer.Page.ReloadAsync();
+
+        var cells = Cells(officer, "History");
+        await Expect(cells.Nth(0)).ToContainTextAsync("Mar 2, 2026, 3:30");
+        await Expect(cells.Nth(1)).ToHaveTextAsync("officer");
+        await Expect(cells.Nth(2)).ToHaveTextAsync("Note: empty → UrgentLines, row changed: Company: C1 · Days: 1 → 1,500Lines, row removed: Company: C2 · Days: 2");
+        officer.HasNoComplaints();
+    }
+
+    [Fact]
+    public async Task A_long_history_comes_in_pages()
+    {
+        var permit = await Permits.AddAsync(_slipway, "C1");
+        await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
+        await _slipway.RunSqlAsync(
+            $$"""
+            INSERT INTO slipway.history (record, version, application, entity, person, changes)
+            SELECT '{{permit}}', n, 'permits', 'permit', person.id, jsonb_build_object('note', jsonb_build_object('old', NULL, 'new', 'Note ' || n)) FROM slipway.person, generate_series(1, 21) n
+            """);
+        await officer.Page.GotoAsync($"/permits/office/permit/{permit}");
+
+        await Expect(Cells(officer, "History").Nth(2)).ToHaveTextAsync("Note: empty → Note 21");
+        await officer.Page.GetByTitle("2", new() { Exact = true }).ClickAsync();
+
+        await Expect(Cells(officer, "History").Nth(2)).ToHaveTextAsync("AddedNote: Note 1");
+        await Expect(Cells(officer, "History")).ToHaveCountAsync(3);
+    }
+
+    [Fact]
+    public async Task Only_a_column_that_a_list_can_be_sorted_by_offers_that()
+    {
+        await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
+        var number = officer.Page.GetByRole(AriaRole.Columnheader, new() { Name = "Number" });
+        await Expect(number).ToHaveAttributeAsync("aria-sort", "ascending");
+
+        await officer.Page.GetByRole(AriaRole.Columnheader, new() { Name = "Note" }).ClickAsync();
+        await Expect(number).ToHaveAttributeAsync("aria-sort", "ascending");
+
+        await number.ClickAsync();
+        await Expect(number).ToHaveAttributeAsync("aria-sort", "descending");
+    }
+
+    [Fact]
     public async Task Whoever_leaves_with_something_entered_is_asked_first()
     {
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
@@ -168,5 +224,6 @@ public sealed class RowsTests : IAsyncLifetime
         await Expect(offered).ToHaveCountAsync(0);
     }
 
-    private static ILocator Cells(OpenPage page) => page.Page.Locator("tbody tr[data-row-key] td");
+    private static ILocator Cells(OpenPage page, string table = "Lines") =>
+        page.Page.GetByRole(AriaRole.Table, new() { Name = table, Exact = true }).Locator("tbody tr[data-row-key] td");
 }

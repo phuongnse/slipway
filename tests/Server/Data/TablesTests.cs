@@ -177,7 +177,8 @@ public sealed class TablesTests : IAsyncDisposable
         var database = await Postgres.NewDatabaseAsync();
         // The last has the longest names for its rules that there can be.
         var longest = Companies.Days with { Name = new string('a', 40), Min = -9007199254740991, Max = 9007199254740991 };
-        await OpenAsync(database, Companies.With(Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction, longest));
+        string[] sortedBy = ["code", "name", "taxCode", longest.Name];
+        await OpenAsync(database, Companies.SortedBy(Companies.With(Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction, longest), sortedBy));
         await using var source = NpgsqlDataSource.Create(database);
         await using var other = await source.OpenConnectionAsync(TestContext.Current.CancellationToken);
         await using var transaction = await other.BeginTransactionAsync(TestContext.Current.CancellationToken);
@@ -189,8 +190,8 @@ public sealed class TablesTests : IAsyncDisposable
         }
 
         // Another order of the choices is nothing that the records have to know.
-        await OpenAsync(database, Companies.With(
-            Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction with { Choices = [.. Companies.Direction.Choices.Reverse()] }, longest));
+        await OpenAsync(database, Companies.SortedBy(Companies.With(
+            Companies.Code, Companies.Name, Companies.TaxCode, Companies.Direction with { Choices = [.. Companies.Direction.Choices.Reverse()] }, longest), sortedBy));
     }
 
     [Fact]

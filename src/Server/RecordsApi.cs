@@ -30,6 +30,10 @@ internal static class RecordsApi
         records.MapGet("/{id:guid}", async (string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel) =>
             TypedResults.Ok(ShownRecord.Of(await from.FindAsync(SignIn.PersonOf(person), entity, id, cancel))));
 
+        records.MapGet("/{id:guid}/history", async Task<Results<Ok<ShownHistory>, BadRequest>> (
+            string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel, int page = 0) =>
+            page < 0 ? TypedResults.BadRequest() : TypedResults.Ok(ShownHistory.Of(await from.HistoryAsync(SignIn.PersonOf(person), entity, id, page, cancel))));
+
         records.MapGet("/choices", async (string entity, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel, string search = "") =>
             TypedResults.Ok(await from.SearchAsync(SignIn.PersonOf(person), entity, search, cancel)));
 
@@ -102,6 +106,15 @@ internal sealed record ShownRecord(
 }
 
 internal sealed record ShownRow(Guid Id, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References);
+
+/// <param name="Entries">The newest first.</param>
+/// <param name="References">What people see now of each record that a value refers to, by its id.</param>
+/// <param name="Total">How many there are on all pages.</param>
+/// <param name="PageSize">How many there are on a page that is full.</param>
+internal sealed record ShownHistory(IReadOnlyList<HistoryEntry> Entries, IReadOnlyDictionary<string, string> References, long Total, int PageSize)
+{
+    public static ShownHistory Of(HistoryPage page) => new(page.Entries, page.References, page.Total, Records.HistoryPageSize);
+}
 
 /// <param name="Rows">All rows of each kind, none of which has an id yet. A kind that is not named has none.</param>
 internal sealed record Added(IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, IReadOnlyList<EnteredRow>>? Rows = null);

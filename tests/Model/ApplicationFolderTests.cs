@@ -81,6 +81,13 @@ public sealed class ApplicationFolderTests : IDisposable
         { Company, ShownBy("[\"code\", \"code\"]"), ProblemCode.Twice, "/shownBy/1" },
         { Company, ShownBy("[\"note\"]"), ProblemCode.Value, "/shownBy" },
         { Company, ShownBy("[]"), ProblemCode.Value, "/shownBy" },
+        { Company, SortedBy("[\"colour\"]"), ProblemCode.Unknown, "/sortedBy/0" },
+        { Company, SortedBy("[\"code\", \"code\"]"), ProblemCode.Twice, "/sortedBy/1" },
+        { Company, SortedBy("[\"code\", \"note\"]"), ProblemCode.Value, "/sortedBy/1" },
+        { Company, SortedBy("[\"story\"]"), ProblemCode.Value, "/sortedBy/0" },
+        { Company, SortedBy("[]"), ProblemCode.Value, "/sortedBy" },
+        // What is wrong with the field itself is not told a second time where it is named.
+        { Company, $$"""{ {{Label}}, "sortedBy": ["days"], "fields": [{ "name": "days", {{Label}}, "type": "int" }] }""", ProblemCode.Value, "/fields/0/type" },
         { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber" }"""), ProblemCode.Missing, "/fields/0" },
         { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{month}-{0000}" }"""), ProblemCode.Value, "/fields/0/format" },
         { Company, Entity($$"""{ "name": "number", {{Label}}, "type": "autoNumber", "format": "D-{0}", "required": true }"""), ProblemCode.Unknown, "/fields/0/required" },
@@ -207,6 +214,17 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal((FieldType.Reference, "company", true, true), (fields[1].Type, fields[1].To, fields[1].Required, fields[1].IsEntered));
     }
 
+    [Fact]
+    public void An_entity_says_by_what_its_lists_are_sorted_or_else_that_is_its_first_field()
+    {
+        var (application, problems) = Read(new(_files) { [Company] = SortedBy("[\"days\", \"code\"]"), ["entities/permit.json"] = ShownBy("[\"code\"]") });
+
+        Assert.Empty(problems);
+        Assert.Equal(["days", "code"], application!.Entities["company"].SortedBy);
+        // It has no "maxLength", without which nobody could name it.
+        Assert.Equal(["code"], application.Entities["permit"].SortedBy);
+    }
+
     [Theory]
     [InlineData("""{ "entity": "permit", "may": ["read"] }""", "/records/0")]
     [InlineData("""{ "entity": "company", "may": ["create", "update"] }, { "entity": "permit", "may": ["create"] }""", "/records/1")]
@@ -279,6 +297,19 @@ public sealed class ApplicationFolderTests : IDisposable
     public void A_page_of_a_record_needs_to_know_how_the_record_is_called()
     {
         var (_, problems) = Read(new(_files) { [Companies] = Opening("company"), ["pages/company.json"] = OfRecord("company") });
+
+        Assert.Equal([(ProblemCode.Missing, Company, "")], problems.Select(problem => (problem.Code, problem.File, problem.Place)));
+    }
+
+    [Fact]
+    public void What_people_know_a_record_by_is_missing_only_once_however_many_need_it()
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = Entity($$"""{ "name": "parent", {{Label}}, "type": "reference", "to": "company" }"""),
+            [Companies] = Opening("company"),
+            ["pages/company.json"] = OfRecord("company"),
+        });
 
         Assert.Equal([(ProblemCode.Missing, Company, "")], problems.Select(problem => (problem.Code, problem.File, problem.Place)));
     }
@@ -414,6 +445,13 @@ public sealed class ApplicationFolderTests : IDisposable
         { {{Label}}, "shownBy": {{fields}}, "fields": [
           { "name": "code", {{Label}}, "type": "text", "required": true }, { "name": "note", {{Label}}, "type": "text" },
           { "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9 }] }
+        """;
+
+    /// <summary>A company with a code, a note that can have any length, a story that can have more than an index takes, and days.</summary>
+    private static string SortedBy(string fields) => $$"""
+        { {{Label}}, "sortedBy": {{fields}}, "fields": [
+          { "name": "code", {{Label}}, "type": "text", "maxLength": 500 }, { "name": "note", {{Label}}, "type": "text" },
+          { "name": "story", {{Label}}, "type": "text", "maxLength": 501 }, {{Days}}] }
         """;
 
     private const string Days = $$"""{ "name": "days", {{Label}}, "type": "integer", "min": 1, "max": 9 }""";

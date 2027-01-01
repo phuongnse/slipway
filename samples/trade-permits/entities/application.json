@@ -1,6 +1,7 @@
 {
   "label": { "vi": "Đơn xin phép", "en": "Application" },
   "shownBy": ["number"],
+  "sortedBy": ["number", "company", "programme"],
   "fields": [
     {
       "name": "number",

@@ -1,5 +1,5 @@
 import { Form, Input, Select } from 'antd'
-import { useMemo } from 'react'
+import { createContext, useContext, useMemo } from 'react'
 import { recordsOf } from './api'
 import { labelOf } from './labelOf'
 import { ReferenceInput } from './ReferenceInput'
@@ -19,6 +19,14 @@ export type Shared = {
   changed: (path: Path) => void
 }
 
+/** Set by the form. A field asks here, so that it is drawn again when this changes, also where its row is not. */
+export const SharedContext = createContext<Shared>({
+  application: '',
+  texts: {},
+  chosen: () => undefined,
+  changed: () => undefined,
+})
+
 /** What people see of a value that a form holds. */
 export const seen = (field: FieldView, value: string, texts: Shared['texts']) =>
   (field.to ? texts[value] : undefined) ?? labelOf(field, value)
@@ -29,7 +37,6 @@ export function FieldInput({
   path,
   name = path,
   row,
-  shared: { application, texts, chosen, changed },
 }: {
   field: FieldView
   path: Path
@@ -37,8 +44,8 @@ export function FieldInput({
   name?: Path
   /** What a screen reader calls it in a row, where the label stands over all rows. */
   row?: string
-  shared: Shared
 }) {
+  const { application, texts, chosen, changed } = useContext(SharedContext)
   const { label, type, required, min, choices, to } = field
   const records = useMemo(() => (to ? recordsOf(application, to) : undefined), [application, to])
   const item = { name, required, ...(row ? { style: { marginBottom: 0 } } : { label }) }

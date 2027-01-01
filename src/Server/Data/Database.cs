@@ -52,9 +52,11 @@ public sealed class Database : IAsyncDisposable
     {
         await using var connection = await _source.OpenConnectionAsync(cancel);
         var sql = new Sql(application.Name);
-        var (unique, problems) = await new Tables(application, sql, connection).FitAsync(cancel);
+        var language = await OrderOfAsync(application.Languages[0], connection, cancel);
+        var orders = new Orders(application, sql, language, await VersionOfAsync(language, connection, cancel));
+        var (unique, problems) = await new Tables(application, sql, orders, connection).FitAsync(cancel);
         return problems.Count == 0
-            ? new Records(application, _source, sql, await OrderOfAsync(application.Languages[0], connection, cancel), unique)
+            ? new Records(application, _source, sql, orders, language, unique)
             : throw new RefusedApplicationException(problems);
     });
 
@@ -67,6 +69,14 @@ public sealed class Database : IAsyncDisposable
         var own = $"{language}-x-icu";
         await using var command = new NpgsqlCommand("SELECT 1 FROM pg_collation WHERE collname = $1", connection) { Parameters = { new() { Value = own } } };
         return await command.ExecuteScalarAsync(cancel) is null ? Others : own;
+    }
+
+    /// <summary>The version in which PostgreSQL has the order of a language and that of numbers.</summary>
+    private static async Task<string> VersionOfAsync(string language, NpgsqlConnection connection, CancellationToken cancel)
+    {
+        await using var command = new NpgsqlCommand(
+            $"SELECT concat_ws(' ', pg_collation_actual_version('\"{language}\"'::regcollation), pg_collation_actual_version('{Counter.Order}'::regcollation))", connection);
+        return (string)(await command.ExecuteScalarAsync(cancel))!;
     }
 
     private static async Task<T> UsingAsync<T>(Func<Task<T>> use)
