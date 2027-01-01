@@ -37,9 +37,10 @@ internal static class Agents
     /// Starts it with a paper P1 of company A and a paper P2 of the other one. Both were proposed by the officer and sent
     /// back by the keeper, and have a row for each company. The programme keeper has signed in and acts for A alone.
     /// </summary>
-    public static async Task<Installation> StartAsync()
+    /// <param name="more">Files that are changed beside these.</param>
+    public static async Task<Installation> StartAsync(params (string File, string Content)[] more)
     {
-        var slipway = await Installation.StartAsync(changes: Files);
+        var slipway = await Installation.StartAsync(changes: [.. Files, .. more]);
         (await slipway.SignedInAsync("programme-keeper")).Dispose();
         (await slipway.SignedInAsync("officer")).Dispose();
         await slipway.RunSqlAsync(

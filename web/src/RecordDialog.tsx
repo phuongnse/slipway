@@ -46,7 +46,7 @@ export function RecordDialog({
       onCancel={close}
       afterOpenChange={(open) => {
         if (open) {
-          focusFirst(form, id, asked)
+          focusFirst(form, id, asked, record)
         }
       }}
     >

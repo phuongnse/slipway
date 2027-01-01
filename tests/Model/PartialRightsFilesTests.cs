@@ -60,6 +60,16 @@ public sealed class PartialRightsFilesTests : IDisposable
         Told(code, Role, place, (Role, RoleWith("belongsTo(company)", fields)));
 
     [Fact]
+    public void A_role_that_adds_records_reads_all_that_it_takes_to_add_one() => Told(ProblemCode.Missing, Role, "/records/0",
+        (Role,
+            """
+            { "records": [
+                { "entity": "paper", "may": ["create"], "fields": ["code", "company", "lines"] },
+                { "entity": "paper", "may": ["read"], "fields": ["code", "company"] },
+                { "entity": "company", "may": ["read"] }] }
+            """));
+
+    [Fact]
     public void A_right_names_what_the_workflows_of_the_role_ask_for() => Told(ProblemCode.Missing, Role, "/records/0/fields",
         ("workflows/note.json", $$"""{ {{Label}}, "record": "paper", "requires": "code != 'X'", "asks": [{ "field": "remark" }] }"""),
         (Role, RoleWith("belongsTo(company)", AllFields).Replace("\"records\"", "\"workflows\": [\"note\"], \"records\"", StringComparison.Ordinal)));

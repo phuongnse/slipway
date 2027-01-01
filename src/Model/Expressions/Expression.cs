@@ -41,12 +41,24 @@ public sealed class Expression
     /// <summary>To what it asks whether the person belongs: each time the field that refers to it, or null for the record itself.</summary>
     public IEnumerable<string?> Belongings => In(Root).OfType<CallNode>().Where(node => node.Name == BelongsTo).Select(BelongingOf).Distinct();
 
-    /// <summary>The field in which the records for which this is true have the person or what they belong to, or null when it says something else.</summary>
-    public string? FoundBy => Root switch
+    /// <summary>
+    /// The fields in which the records for which this is true have the person or what they belong to. Looking in them finds
+    /// all of these records, and with none of them it is their id that does. Null when only reading every record finds them.
+    /// </summary>
+    public IReadOnlyList<string>? FoundBy => Root switch
     {
-        PairNode { Joining: Joining.Same, Left: FieldNode named, Right: CallNode { Name: CurrentUser } } => named.Name,
-        PairNode { Joining: Joining.Same, Left: CallNode { Name: CurrentUser }, Right: FieldNode named } => named.Name,
-        CallNode { Name: BelongsTo } belongs => BelongingOf(belongs),
+        PairNode { Joining: Joining.Same, Left: FieldNode named, Right: CallNode { Name: CurrentUser } } => [named.Name],
+        PairNode { Joining: Joining.Same, Left: CallNode { Name: CurrentUser }, Right: FieldNode named } => [named.Name],
+        CallNode { Name: BelongsTo } belongs => BelongingOf(belongs) is { } name ? [name] : [],
+
+        // Where both have to be true, what finds those of one side is enough. Where one of them has to be, each side needs its own.
+        PairNode { Joining: Joining.And } pair => (new Expression(pair.Left).FoundBy, new Expression(pair.Right).FoundBy) switch
+        {
+            (null, var other) => other,
+            (var one, null) => one,
+            var (one, other) => [.. one, .. other],
+        },
+        PairNode { Joining: Joining.Or } pair => new Expression(pair.Left).FoundBy is { } one && new Expression(pair.Right).FoundBy is { } other ? [.. one, .. other] : null,
         _ => null,
     };
 

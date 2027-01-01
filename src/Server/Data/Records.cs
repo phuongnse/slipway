@@ -296,7 +296,7 @@ public sealed class Records
         var kinds = all.Rows.Where(kind => right.IsEverAbout(kind.Name) && entered.Rows.ContainsKey(kind.Name)).ToList();
 
         // Before anything is said about the values, which could tell something of a record that they may not see.
-        await MustBeAllowedAsync(null, person, right, entity, seen.Id, [.. fields.Select(field => field.Name), .. kinds.Select(kind => kind.Name)], cancel);
+        await MustBeAllowedAsync(person, right, entity, seen.Id, [.. fields.Select(field => field.Name), .. kinds.Select(kind => kind.Name)], cancel);
         var (values, rows) = await CheckedAsync(person, entity, seen.Id, fields, kinds, entered, cancel);
         return await ChangeAsync(person, right, entity, seen, values, rows, null, cancel);
     }
@@ -315,7 +315,7 @@ public sealed class Records
             throw new RefusedRecordException(Refusal.NotAllowed, []);
         }
 
-        await MustBeAllowedAsync(null, person, right, entity, seen.Id, [], cancel);
+        await MustBeAllowedAsync(person, right, entity, seen.Id, [], cancel);
 
         var asked = workflow.Asks.Select(ask => all.Fields.Single(field => field.Name == ask.Field) is var field && ask.Required ? field with { Required = true } : field).ToList();
         var (values, _) = await CheckedAsync(person, entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
@@ -350,11 +350,13 @@ public sealed class Records
         await using var command = Command(
             $"SELECT {string.Join(", ", [.. columns, "now()", .. questions.Columns])} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2 FOR NO KEY UPDATE OF {Own}", [person.Id, seen.Id], connection);
         Situation now;
+        bool isKnown;
         await using (var reader = await command.ExecuteReaderAsync(cancel))
         {
             await GoToRecordAsync(reader, cancel);
             var answers = reader.FieldCount - questions.Columns.Count;
-            MustBeAllowed(allowing.Read(reader, answers), !reading.Read(reader, answers).IsNone, workflow is null ? [.. values.Keys, .. rows.Keys] : []);
+            isKnown = !reading.Read(reader, answers).IsNone;
+            MustBeAllowed(allowing.Read(reader, answers), isKnown, workflow is null ? [.. values.Keys, .. rows.Keys] : []);
             if (reader.GetInt64(1) != seen.Version)
             {
                 throw new RefusedRecordException(Refusal.Changed, []);
@@ -411,9 +413,10 @@ public sealed class Records
         await WriteAsync(batch, entity, entered, cancel);
 
         // What a workflow writes the application says, and not the person.
-        if (workflow is null)
+        if (workflow is null && !right.IsWhole)
         {
-            await MustBeAllowedAsync(connection, person, right, entity, made.Id, [.. changes.Keys], cancel);
+            // Whoever saw it before knows that it is there, also when the change would take it out of their sight.
+            MustBeAllowed((await OnRecordAsync(connection, person, entity, made.Id, [right], cancel))[0], isKnown, changes.Keys);
         }
 
         await transaction.CommitAsync(cancel);
@@ -612,14 +615,13 @@ public sealed class Records
     }
 
     /// <summary>Makes sure that a right is for a record as it is now.</summary>
-    /// <param name="connection">The one whose transaction has changed the record, or null when none has.</param>
     /// <param name="names">The fields and kinds of rows that it has to be about.</param>
     /// <exception cref="RefusedRecordException">It is not, or the record is gone.</exception>
-    private async Task MustBeAllowedAsync(NpgsqlConnection? connection, Person person, Right right, string entity, Guid id, IReadOnlyList<string> names, CancellationToken cancel)
+    private async Task MustBeAllowedAsync(Person person, Right right, string entity, Guid id, IReadOnlyList<string> names, CancellationToken cancel)
     {
         if (!right.IsWhole)
         {
-            var on = await OnRecordAsync(connection, person, entity, id, [right, _rights.Of(person, RecordAction.Read, entity)], cancel);
+            var on = await OnRecordAsync(null, person, entity, id, [right, _rights.Of(person, RecordAction.Read, entity)], cancel);
             MustBeAllowed(on[0], !on[1].IsNone, names);
         }
     }
@@ -664,6 +666,7 @@ public sealed class Records
 
         // No record ever goes away, so one that is there now still is when this is written. One that the person may not see
         // is told as one that is not there, unless this record refers to it already.
+        var unseen = new List<(Field Field, Guid Value, RowPlace? Row)>();
         foreach (var group in referring.Where(reference => reference.Value is not null).GroupBy(reference => reference.Field.To!))
         {
             var there = new HashSet<Guid>();
@@ -675,31 +678,45 @@ public sealed class Records
                 there.Add(reader.GetGuid(0));
             }
 
-            foreach (var (field, value, row) in group.Where(reference => !there.Contains((Guid)reference.Value!)))
-            {
-                if (!await WasThereAsync(entity, id, field, (Guid)value!, row, row is null ? null : entered.Rows[row.Of][row.Index].Id, cancel))
-                {
-                    problems.Add(new FieldProblem(field.Name, FieldProblemCode.NotARecord, row));
-                }
-            }
+            unseen.AddRange(group.Select(reference => (reference.Field, Value: (Guid)reference.Value!, reference.Row)).Where(reference => !there.Contains(reference.Value)));
+        }
+
+        // Asked only now, so that no request holds one connection while it waits for another.
+        foreach (var group in unseen.GroupBy(reference => reference.Row?.Of))
+        {
+            var already = await ReferredAsync(entity, group.Key, id, [.. group.Select(reference => reference.Field).Distinct()], cancel);
+            problems.AddRange(group
+                .Where(reference => !already.Contains((reference.Row is { } row ? entered.Rows[row.Of][row.Index].Id ?? Guid.Empty : id, reference.Field.Name, reference.Value)))
+                .Select(reference => new FieldProblem(reference.Field.Name, FieldProblemCode.NotARecord, reference.Row)));
         }
 
         return problems.Count == 0 ? (values, rows) : throw new RefusedRecordException(Refusal.Values, problems);
     }
 
     /// <summary>
-    /// Whether a record refers to something already where it was entered again. Whoever changes something else has entered
-    /// that too, also when they may not see what it is.
+    /// What a record refers to already, in itself or in its rows of one kind. Whoever changes something else has entered that
+    /// again, also when they may not see what it is.
     /// </summary>
-    /// <param name="id">The record.</param>
-    /// <param name="place">The row, or null when it is a field of the record itself.</param>
-    /// <param name="row">The id of the row, or null when it is a new one.</param>
-    private async Task<bool> WasThereAsync(string entity, Guid id, Field field, Guid value, RowPlace? place, Guid? row, CancellationToken cancel)
+    /// <param name="kind">The rows, or null for the record itself.</param>
+    /// <returns>Each time the id of the record or of the row, the field, and what it refers to there.</returns>
+    private async Task<HashSet<(Guid At, string Field, Guid Value)>> ReferredAsync(string entity, string? kind, Guid record, List<Field> fields, CancellationToken cancel)
     {
-        await using var command = place is null
-            ? Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} = $2", [value, id])
-            : Command($"SELECT 1 FROM {_sql.Table(Sql.RowsOf(entity, place.Of))} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Record} = $2 AND {Sql.Id} = $3", [value, id, row ?? Guid.Empty]);
-        return await command.ExecuteScalarAsync(cancel) is not null;
+        var (table, key) = kind is null ? (entity, Sql.Id) : (Sql.RowsOf(entity, kind), Sql.Record);
+        await using var command = Command($"SELECT {string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Id))} FROM {_sql.Table(table)} WHERE {key} = $1", [record]);
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var referred = new HashSet<(Guid, string, Guid)>();
+        while (await reader.ReadAsync(cancel))
+        {
+            foreach (var (index, field) in fields.Index())
+            {
+                if (ValueAt(reader, index + 1) is Guid value)
+                {
+                    referred.Add((reader.GetGuid(0), field.Name, value));
+                }
+            }
+        }
+
+        return referred;
     }
 
     /// <summary>Writes a record together with its rows and its entry in the history.</summary>

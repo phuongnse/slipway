@@ -109,7 +109,7 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null, 
                 MustBeGiven(0);
                 return new ValueType(ValueKind.Person);
             case CurrentRecord:
-                var record = rightOn ?? ForValues(call.At, $"{CurrentRecord}()").Record;
+                var record = rightOn ?? ForValues(call.At, $"{CurrentRecord}()", rightsToo: true).Record;
                 MustBeGiven(0);
                 return new ValueType(ValueKind.Reference) { To = record };
             case BelongsTo:
@@ -193,9 +193,12 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null, 
         return !type.CanBeEmpty ? type : throw new ExpressionException(node.At, $"\"{type.Field}\" can be empty, and nobody can count with nothing.");
     }
 
-    /// <summary>A condition is also asked for every line of a list, and none has needed more than the record itself yet.</summary>
-    private Names ForValues(int at, string what) =>
-        names ?? throw new ExpressionException(at, $"Only a value that a workflow writes can name {what}. A condition names fields of the record and {CurrentUser}().");
+    /// <summary>A condition, also that of a right, is asked for every line of a list, and none has needed what only a value has.</summary>
+    /// <param name="rightsToo">Whether the condition of a right can name it all the same.</param>
+    private Names ForValues(int at, string what, bool rightsToo = false) => names ?? throw new ExpressionException(at,
+        $"Only a value that a workflow writes{(rightsToo ? " and a right in a role" : "")} can name {what}. " + (rightOn is null
+            ? $"A condition names fields of the record and {CurrentUser}()."
+            : $"A right names fields of the record, {CurrentUser}(), {CurrentRecord}() and {BelongsTo}()."));
 
     private static Field FieldOf(IReadOnlyList<Field> fields, string name, int at) => fields.FirstOrDefault(field => field.Name == name)
         ?? throw new ExpressionException(at, $"There is no field \"{name}\". A text stands between two '.", ProblemCode.Unknown);

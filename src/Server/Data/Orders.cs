@@ -56,7 +56,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
 
     /// <summary>What belongs to a person is few beside all. It is found by the field that says so, and then sorted.</summary>
     private IEnumerable<OrderIndex> IndexesFor(string entity, Expression? only) =>
-        (only?.Parts ?? []).Select(part => part.FoundBy).OfType<string>().Select(field => IndexOn(entity, field));
+        (only?.FoundBy ?? []).Select(field => IndexOn(entity, field));
 
     private OrderIndex IndexOn(string entity, string field) => Index(entity, [Sql.Column(field), Sql.Id]);
 

@@ -119,7 +119,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
         Assert.Equal(["P2", "P3", "P4"], await CodesAsync());
     }
 
-    /// <summary>A form sends all rows, also those that somebody did not touch.</summary>
+    /// <summary>A form sends all rows of a kind in which somebody changed one, also those that they did not touch.</summary>
     [Fact]
     public async Task A_row_that_refers_to_one_of_others_can_stay_as_it_is_and_cannot_be_copied()
     {

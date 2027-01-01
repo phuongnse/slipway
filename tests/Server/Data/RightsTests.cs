@@ -78,6 +78,36 @@ public sealed class RightsTests : IAsyncLifetime
         Task<IReadOnlyList<string>> KeptAsync() => Postgres.ReadAsync(_database, $"SELECT code || ' ' || days || ' ' || _version FROM {Companies.Table("company")} ORDER BY code");
     }
 
+    /// <summary>The person saw it before, so to say that it is gone would be untrue.</summary>
+    [Fact]
+    public async Task A_change_that_would_lead_out_of_what_somebody_sees_is_not_allowed()
+    {
+        var records = await FitAsync(Grant([RecordAction.Read, RecordAction.Update], "days == 7"));
+        await AddAsync("('A', 'N', 7)");
+        var a = await VersionAsync("A");
+
+        var refused = await Assert.ThrowsAsync<RefusedRecordException>(() => records.UpdateAsync(_person, "company", a, Companies.Record(("days", "8")), Cancel));
+
+        Assert.Equal(Refusal.NotAllowed, refused.Refusal);
+        Assert.Equal(["7"], await Postgres.ReadAsync(_database, $"SELECT days::text FROM {Companies.Table("company")}"));
+    }
+
+    /// <summary>Otherwise, with many such requests at once, each could hold a connection that another one waits for.</summary>
+    [Fact]
+    public async Task A_reference_that_somebody_may_not_see_is_checked_with_one_connection_at_a_time()
+    {
+        var records = await FitAsync(Grant([RecordAction.Read, RecordAction.Update], "days == 7"));
+        await AddAsync("('A', 'N', 7), ('B', 'N', 8)");
+        await Postgres.RunAsync(_database, $"UPDATE {Companies.Table("company")} own SET parent = other._id FROM {Companies.Table("company")} other WHERE own.code = 'A' AND other.code = 'B'");
+        var (a, b) = (await VersionAsync("A"), await VersionAsync("B"));
+        await using var one = await Database.OpenAsync($"{_database};Pooling=true;Maximum Pool Size=1;Timeout=5", Cancel);
+        records = await FitAsync(one, Grant([RecordAction.Read, RecordAction.Update], "days == 7"));
+
+        await records.UpdateAsync(_person, "company", a, Companies.Record(("name", "M"), ("parent", b.Id.ToString())), Cancel);
+
+        Assert.Equal(["M"], await Postgres.ReadAsync(_database, $"SELECT name FROM {Companies.Table("company")} WHERE code = 'A'"));
+    }
+
     [Fact]
     public async Task A_record_is_added_only_as_a_right_lets_it_be()
     {
@@ -121,10 +151,13 @@ public sealed class RightsTests : IAsyncLifetime
     [InlineData("belongsTo(parent)", 20)]
     [InlineData("by == currentUser()", 20)]
     [InlineData("belongsTo(parent) or by == currentUser()", 40)]
-    public async Task What_somebody_may_see_is_found_without_reading_all_else(string only, int expected)
+    // Their own record is found by its id, and needs no other index.
+    [InlineData("belongsTo(currentRecord()) or by == currentUser() and code != 'none'", 21)]
+    // The same as two rights.
+    [InlineData("belongsTo(parent); by == currentUser()", 40)]
+    public async Task What_somebody_may_see_is_found_without_reading_all_else(string rights, int expected)
     {
-        var parts = only.Split(" or ");
-        var records = await FitAsync([.. parts.Select(part => Grant([RecordAction.Read], part))]);
+        var records = await FitAsync([.. rights.Split("; ").Select(only => Grant([RecordAction.Read], only))]);
         await Postgres.RunAsync(_database, string.Create(CultureInfo.InvariantCulture,
             $"""
             INSERT INTO {Companies.Table("company")} (_id, _version, code) SELECT md5('c' || n)::uuid, 1, 'x' || n FROM generate_series(0, 999) n;
@@ -153,11 +186,13 @@ public sealed class RightsTests : IAsyncLifetime
         new("company", may, only is null ? null : Expression.Right(only, _fields, "company"), fields.Length == 0 ? null : fields);
 
     /// <summary>Companies that can belong to another one, and members who say who belongs to one. Somebody has these rights.</summary>
-    private Task<Records> FitAsync(params Grant[] grants)
+    private Task<Records> FitAsync(params Grant[] grants) => FitAsync(_opened, grants);
+
+    private static Task<Records> FitAsync(Database database, params Grant[] grants)
     {
         var application = Companies.With(_fields);
         var company = application.Entities["company"] with { ShownBy = ["code"], SortedBy = ["code", "days"] };
-        return _opened.FitAsync(
+        return database.FitAsync(
             application with
             {
                 Entities = new Dictionary<string, Entity>

@@ -200,7 +200,7 @@ function Editor({
     addEventListener('beforeunload', ask)
     return () => removeEventListener('beforeunload', ask)
   }, [])
-  useEffect(() => focusFirst(form, id, part), [form, id, part])
+  useEffect(() => focusFirst(form, id, part, record), [form, id, part, record])
   return (
     <>
       <Typography.Title>

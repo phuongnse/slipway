@@ -206,17 +206,31 @@ public static partial class ApplicationFolder
 
                     if (grant.May.Contains(RecordAction.Create))
                     {
-                        needed.AddRange(entity.Fields.Where(field => field is { Required: true, IsEntered: true }).Select(field => field.Name)
-                            .Concat(entity.Rows.Where(rows => rows.Required).Select(rows => rows.Name)).Select(field => (field, "nobody can add a record without it")));
+                        needed.AddRange(Needed(entity).Select(field => (field, "nobody can add a record without it")));
                     }
 
                     foreach (var (field, why) in needed.Where(one => !grant.IsAbout(one.Field)).DistinctBy(one => one.Field))
                     {
                         Problems.Add(new Problem(ProblemCode.Missing, $"roles/{name}.json", $"/records/{index}/fields", $"\"{field}\" is missing here: {why}."));
                     }
+
+                    // The screen asks only for what it shows. What this right leaves out is told above already.
+                    var reading = role.Records.Where(other => other.Entity == grant.Entity && other.May.Contains(RecordAction.Read)).ToList();
+                    if (grant.May.Contains(RecordAction.Create) && reading.Count > 0)
+                    {
+                        foreach (var field in Needed(entity).Where(field => grant.IsAbout(field) && !reading.Exists(other => other.IsAbout(field))))
+                        {
+                            Problems.Add(new Problem(ProblemCode.Missing, $"roles/{name}.json", $"/records/{index}",
+                                $"This role may add records of \"{grant.Entity}\" and does not read \"{field}\", without which none can be added. Let a right that reads them name it too."));
+                        }
+                    }
                 }
             }
         }
+
+        /// <summary>The fields and kinds of rows that somebody has to enter to add a record.</summary>
+        private static IEnumerable<string> Needed(Entity entity) => entity.Fields.Where(field => field is { Required: true, IsEntered: true }).Select(field => field.Name)
+            .Concat(entity.Rows.Where(rows => rows.Required).Select(rows => rows.Name));
 
         private void FindWrongPagesOfRecords(Application application)
         {

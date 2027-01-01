@@ -69,7 +69,8 @@ internal sealed record PartView(
         var table = part as Table;
         var actions = table is null ? part.Actions : application.ActionsOf(table);
         var reading = application.GrantsOf(roles, RecordAction.Read, part.Of);
-        var entering = application.GrantsOf(roles, RecordAction.Create, part.Of).Concat(application.GrantsOf(roles, RecordAction.Update, part.Of)).ToList();
+        var adding = application.GrantsOf(roles, RecordAction.Create, part.Of);
+        var changing = application.GrantsOf(roles, RecordAction.Update, part.Of);
         return new PartView(
             table is null ? Show.Record : Show.Table,
             part.Of,
@@ -77,15 +78,18 @@ internal sealed record PartView(
             entity.Label[language],
             [.. entity.SortedBy.Where(field => reading.All(grant => grant.IsAbout(field)))],
             [.. entity.Fields.Where(field => IsSeen(field.Name))
-                .Select(field => FieldView.Of(field, language) is var view && entering.Count > 0 && !entering.Any(grant => grant.IsAbout(field.Name)) ? view with { Entered = false } : view)],
+                .Select(field => FieldView.Of(field, language, field.IsEntered && IsIn(adding, field.Name), field.IsEntered && IsIn(changing, field.Name)))],
             [.. (table?.Fields ?? []).Where(IsSeen)],
-            [.. entity.Rows.Where(rows => IsSeen(rows.Name)).Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
+            [.. entity.Rows.Where(rows => IsSeen(rows.Name)).Select(rows => new RowsView(
+                rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language, true, true))], rows.Required, Records.MostRows, IsIn(adding, rows.Name), IsIn(changing, rows.Name)))],
             table?.Opens,
             list is null && May(RecordAction.Create),
             May(RecordAction.Update),
             [.. ((part as SingleRecord)?.Workflows ?? []).Where(name => application.MayRun(roles, name)).Select(name => WorkflowView.Of(name, application.Workflows[name], entity, language))]);
 
-        bool IsSeen(string name) => reading.Any(grant => grant.IsAbout(name));
+        bool IsSeen(string name) => IsIn(reading, name);
+
+        static bool IsIn(IReadOnlyList<Grant> grants, string name) => grants.Any(grant => grant.IsAbout(name));
 
         bool May(RecordAction action) => actions.Contains(action) && application.May(roles, action, part.Of);
     }
@@ -96,27 +100,31 @@ internal sealed record PartView(
 internal sealed record WorkflowView(string Name, string Label, IReadOnlyList<FieldView> Asks)
 {
     public static WorkflowView Of(string name, Workflow workflow, Entity entity, string language) => new(name, workflow.Label[language], [.. workflow.Asks.Select(ask =>
-        FieldView.Of(entity.Fields.Single(field => field.Name == ask.Field), language) is var field ? field with { Entered = true, Required = field.Required || ask.Required } : field)]);
+        FieldView.Of(entity.Fields.Single(field => field.Name == ask.Field), language, false, true) is var field ? field with { Required = field.Required || ask.Required } : field)]);
 }
 
 /// <param name="Required">Whether a record needs at least one.</param>
 /// <param name="Most">How many a record can have.</param>
-internal sealed record RowsView(string Name, string Label, IReadOnlyList<FieldView> Fields, bool Required, int Most);
+/// <param name="Added">Whether the form for a new record asks for them.</param>
+/// <param name="Changed">Whether the form that changes a record asks for them.</param>
+internal sealed record RowsView(string Name, string Label, IReadOnlyList<FieldView> Fields, bool Required, int Most, bool Added, bool Changed);
 
-/// <param name="Entered">Whether a form asks for it.</param>
+/// <param name="Added">Whether the form for a new record asks for it.</param>
+/// <param name="Changed">Whether the form that changes a record asks for it, or that of a workflow.</param>
 /// <param name="Multiline">Whether it is a text that can have more than one line.</param>
 /// <param name="Min">The smallest whole number that it can be, or null when it is none.</param>
 /// <param name="Max">The largest.</param>
 /// <param name="Choices">In the order in which a form offers them, and none when it is no choice.</param>
 /// <param name="To">The entity among whose records a form searches, or null when it is no reference.</param>
 internal sealed record FieldView(
-    string Name, string Label, FieldType Type, bool Entered, bool Required, int? MaxLength, bool Multiline, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
+    string Name, string Label, FieldType Type, bool Added, bool Changed, bool Required, int? MaxLength, bool Multiline, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
 {
-    public static FieldView Of(Field field, string language) => new(
+    public static FieldView Of(Field field, string language, bool added, bool changed) => new(
         field.Name,
         field.Label[language],
         field.Type,
-        field.IsEntered,
+        added,
+        changed,
         field.Required,
         field.MaxLength,
         field.Multiline,
