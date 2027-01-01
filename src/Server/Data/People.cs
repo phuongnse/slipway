@@ -4,9 +4,10 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// The people that Slipway knows, the sessions in which they are signed in, and which roles they have in one application.
-/// Somebody becomes known by signing in.
-/// Who they are is told by whoever vouches for them; what they may do is kept here and nowhere else.
+/// The people that Slipway knows, the sessions in which they are signed in, and which roles they were given in one
+/// application. Somebody becomes known by signing in. Who they are is told by whoever vouches for them. The roles that
+/// were given are kept here. A sign-in can add one, which is not kept: it counts in its sessions while the record to
+/// which somebody belongs is there.
 /// </summary>
 public sealed class People
 {

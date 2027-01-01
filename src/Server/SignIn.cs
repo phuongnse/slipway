@@ -11,9 +11,9 @@ using Slipway.Server.Data;
 namespace Slipway.Server;
 
 /// <summary>
-/// Signs people in with OpenID Connect. That says only who somebody is. An application can have several sign-ins, and
-/// each has a cookie of its own, so that somebody can be signed in through two of them and neither site takes them for
-/// the other. The encrypted cookie holds the id of a session, the token that signing out needs and what was asked of the
+/// Signs people in with OpenID Connect. That says who somebody is and, where the application asks for it, to which
+/// record they belong. An application can have several sign-ins, and each has a cookie of its own, so that somebody can
+/// be signed in through two of them and neither site takes them for the other. The encrypted cookie holds the id of a session, the token that signing out needs and what was asked of the
 /// account. Whose session it is and what they may do is asked again for each request, so a session that is ended and a
 /// role that is taken away are gone at once. A session from before something else was asked of accounts counts no more.
 /// </summary>
@@ -166,7 +166,7 @@ internal static partial class SignIn
             {
                 context.HandleResponse();
                 NotOneCode(context.HttpContext.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger(typeof(SignIn)), signIn, codes.Count, claim);
-                await RefuseAsync(context, signIn, provider, idToken, words => words.BelongsToNone(BelongsToLabelOf(context.HttpContext, signIn)));
+                await RefuseAsync(context, signIn, provider, idToken, words => words.BelongsToNotOne(BelongsToLabelOf(context.HttpContext, signIn)));
                 return;
             }
 

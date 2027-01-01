@@ -75,6 +75,7 @@ public class StartTests
     [InlineData("signIns:officers:require:hd", "example.com", "signIns:officers:require")]
     [InlineData("signIns:officers:requires", "example.com", "signIns:officers:requires")]
     [InlineData("signIns:officers:requires:hd", "", "signIns:officers:requires")]
+    [InlineData("signIns:officers:claims", "company_code", "signIns:officers:claims")]
     [InlineData("signIns:officers:claims:company", "code", "signIns:officers:claims:company")]
     [InlineData("signIns:guests:address", "https://example.com", "signIns:guests")]
     // The name from before there could be several.

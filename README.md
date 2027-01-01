@@ -28,7 +28,7 @@ Slipway knows you now, but you may not do anything yet. Give yourself a role, in
 dotnet run --project src/Server -- give programme-keeper programme-keeper
 ```
 
-The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with their roles.
+The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with the roles that were given to them.
 
 The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: open Applications in the menu, press Add, and choose a company, a programme and the products by typing a part of their names. The first list in the menu has what waits to be assessed. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
 
@@ -82,7 +82,7 @@ A sign-in can also say from which company somebody is, or to which other record 
 }
 ```
 
-The setting `signIns:companies:claims:company` says where the code stands in an account, such as `company_code`. It has to be in the ID token, and an account that has none there, or more than one, is not let in.
+The setting `signIns:companies:claims:company` says where the code stands in an account, such as `company_code`. It has to be in the ID token, and an account that has none there, or more than one, is not let in. Slipway reads it only when somebody signs in, so a code that is changed there, or an account that is closed, counts from the next sign-in, at the latest after 12 hours.
 
 **Make sure that people cannot change the code in their own account.** Whoever could would see what belongs to any company.
 

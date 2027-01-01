@@ -75,9 +75,15 @@ internal static class Settings
             problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting {name}:{Requires} names a claim and what it has to be, such as --{name}:{Requires}:hd example.com."));
         }
 
+        var ofClaims = settings.GetSection($"{name}:{Claims}");
+        if (ofClaims.Value is not null)
+        {
+            problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting {name}:{Claims} names a kind of record and the claim that says which one, such as --{name}:{Claims}:company company_code."));
+        }
+
         var code = belongsTo is null ? null : Text(settings, $"{name}:{Claims}:{belongsTo.Entity}",
             $"which claim of an account has the {belongsTo.Field} of its {belongsTo.Entity}, such as --{name}:{Claims}:{belongsTo.Entity} {belongsTo.Entity}_{belongsTo.Field}", problems);
-        foreach (var other in settings.GetSection($"{name}:{Claims}").GetChildren().Where(other => !string.Equals(other.Key, belongsTo?.Entity, StringComparison.OrdinalIgnoreCase)))
+        foreach (var other in ofClaims.GetChildren().Where(other => !string.Equals(other.Key, belongsTo?.Entity, StringComparison.OrdinalIgnoreCase)))
         {
             problems.Add(new Problem(ProblemCode.Unknown, "", "", $"The setting {other.Path} is for nothing. The application says with \"belongsTo\" in sign-ins/{signIn}.json what people belong to."));
         }
