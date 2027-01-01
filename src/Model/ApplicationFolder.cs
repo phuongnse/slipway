@@ -61,6 +61,9 @@ public static partial class ApplicationFolder
         private HashSet<string> _entities = [];
         private HashSet<string> _pages = [];
 
+        // Each field that a "sortedBy" names, and where it does.
+        private readonly List<(JsonPlace Place, Model.Field Field)> _sorted = [];
+
         public List<Problem> Problems { get; } = [];
 
         public Application Application()
@@ -98,6 +101,7 @@ public static partial class ApplicationFolder
                 FindRecordsWithoutName(application);
                 FindReferencesNotToBeRead(application);
                 FindWrongPagesOfRecords(application);
+                FindSlowOrders(application);
             }
 
             return application;
@@ -175,6 +179,23 @@ public static partial class ApplicationFolder
             foreach (var name in application.Pages.Keys.Where(name => ShowsRecord(application, name) && !opened.Contains(name)))
             {
                 Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "", $"Nobody gets to this page. A table opens it with \"opens\": \"{name}\"."));
+            }
+        }
+
+        /// <summary>
+        /// A list sorted by a required reference goes through the other records in the order of what people see of them,
+        /// which takes an index over that.
+        /// </summary>
+        private void FindSlowOrders(Application application)
+        {
+            foreach (var (place, field) in _sorted)
+            {
+                if (field is { Required: true, To: { } to }
+                    && !Model.Field.FitInIndex(application.Entities[to].Fields.Where(shown => application.Entities[to].ShownBy.Contains(shown.Name))))
+                {
+                    place.Say(ProblemCode.Value,
+                        $"Records can be sorted by \"{field.Name}\" only when what \"shownBy\" of \"{to}\" lists has at most {Model.Field.LongestInIndex} characters together. Give each text there a \"maxLength\". A number that Slipway gives counts as {NumberFormat.LongestNumber}.");
+                }
             }
         }
 
@@ -270,7 +291,7 @@ public static partial class ApplicationFolder
         }
 
         /// <param name="sound">Whether nothing is wrong with the fields. What is would be told a second time here.</param>
-        private static IReadOnlyList<string> SortedBy(JsonPlace place, IReadOnlyList<Field> fields, bool sound) => place.Set(one =>
+        private IReadOnlyList<string> SortedBy(JsonPlace place, IReadOnlyList<Field> fields, bool sound) => place.Set(one =>
         {
             var name = one.Text();
             var field = fields.FirstOrDefault(field => field.Name == name);
@@ -278,9 +299,14 @@ public static partial class ApplicationFolder
             {
                 one.Say(ProblemCode.Unknown, $"There is no field \"{name}\" here.");
             }
-            else if (sound && field is { Type: FieldType.Text, MaxLength: null or > Model.Field.LongestInIndex })
+            else if (sound && field is not null && !Model.Field.FitInIndex([field]))
             {
                 one.Say(ProblemCode.Value, $"Records can be sorted by \"{name}\" only when it has a \"maxLength\" of at most {Model.Field.LongestInIndex}.");
+            }
+
+            if (field is not null)
+            {
+                _sorted.Add((one, field));
             }
 
             return name;
@@ -313,8 +339,8 @@ public static partial class ApplicationFolder
                 place.Say(ProblemCode.Value, "\"min\" is more than \"max\" here, so no number would do.");
             }
 
-            // No number is that long, but a text could be that was entered before the field had this type.
-            return type == FieldType.AutoNumber ? field with { MaxLength = Model.Field.LongestInIndex } : field;
+            // No number is longer, but a text could be that was entered before the field had this type.
+            return type == FieldType.AutoNumber ? field with { MaxLength = NumberFormat.LongestNumber } : field;
 
             bool Rule(string property) => properties.Optional(property, found =>
             {

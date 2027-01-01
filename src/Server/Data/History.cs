@@ -66,14 +66,14 @@ internal static class History
         while (await reader.ReadAsync(cancel))
         {
             var changes = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(3), _json)!;
-            entries.Add(new HistoryEntry(
+            entries.Add(Only(entity, Fits, new HistoryEntry(
                 reader.GetInt64(0),
                 reader.GetString(1),
                 await reader.GetFieldValueAsync<DateTimeOffset>(2, cancel),
                 reader.GetInt64(0) == 1,
-                StillThere(entity.Fields, Of<Change>(changes, entity.Fields.Select(field => field.Name), JsonValueKind.Object)),
-                Of<List<RowChange>>(changes, entity.Rows.Select(kind => kind.Name), JsonValueKind.Array).ToDictionary(
-                    kind => kind.Key, kind => StillThere(entity.Rows.Single(rows => rows.Name == kind.Key).Fields, kind.Value))));
+                Of<Change>(changes, entity.Fields.Select(field => field.Name), JsonValueKind.Object),
+                Of<List<RowChange>>(changes, entity.Rows.Select(kind => kind.Name), JsonValueKind.Array)
+                    .ToDictionary(kind => kind.Key, kind => (IReadOnlyList<RowChange>)kind.Value))));
         }
 
         return (entries, total);
@@ -87,19 +87,28 @@ internal static class History
         .Where(name => changes.TryGetValue(name, out var change) && change.ValueKind == form)
         .ToDictionary(name => name, name => changes[name].Deserialize<T>(_json)!);
 
-    private static Dictionary<string, Change> StillThere(IReadOnlyList<Field> fields, IReadOnlyDictionary<string, Change> changes) => fields
-        .Where(field => changes.TryGetValue(field.Name, out var change) && Fits(field, change.Old) && Fits(field, change.New))
-        .ToDictionary(field => field.Name, field => changes[field.Name]);
-
-    private static IReadOnlyList<RowChange> StillThere(IReadOnlyList<Field> fields, List<RowChange> rows) =>
-    [
-        .. rows.Select(row => row with
+    /// <returns>An entry with only those values of fields that can be told.</returns>
+    public static HistoryEntry Only(Entity entity, Func<Field, string?, bool> told, HistoryEntry entry)
+    {
+        return entry with
         {
-            Changes = StillThere(fields, row.Changes),
-            Unchanged = fields.Where(field => row.Unchanged?.TryGetValue(field.Name, out var value) == true && Fits(field, value))
-                .ToDictionary(field => field.Name, field => row.Unchanged![field.Name]),
-        }),
-    ];
+            Fields = Of(entity.Fields, entry.Fields),
+            Rows = entry.Rows.ToDictionary(kind => kind.Key, kind =>
+            {
+                var fields = entity.Rows.Single(rows => rows.Name == kind.Key).Fields;
+                return (IReadOnlyList<RowChange>)[.. kind.Value.Select(row => row with
+                {
+                    Changes = Of(fields, row.Changes),
+                    Unchanged = fields.Where(field => row.Unchanged?.TryGetValue(field.Name, out var value) == true && told(field, value))
+                        .ToDictionary(field => field.Name, field => row.Unchanged![field.Name]),
+                })];
+            }),
+        };
+
+        Dictionary<string, Change> Of(IReadOnlyList<Field> fields, IReadOnlyDictionary<string, Change> changes) => fields
+            .Where(field => changes.TryGetValue(field.Name, out var change) && told(field, change.Old) && told(field, change.New))
+            .ToDictionary(field => field.Name, field => changes[field.Name]);
+    }
 
     /// <summary>Whether a field can have had this value. Otherwise it is that of another one, which had its name before.</summary>
     private static bool Fits(Field field, string? value) => value is null || field.Type switch

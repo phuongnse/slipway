@@ -71,6 +71,11 @@ public sealed record Field(
     /// </summary>
     public const int LongestInIndex = 500;
 
+    /// <summary>Whether one entry of an index takes the values of all these fields, whatever they are.</summary>
+    public static bool FitInIndex(IEnumerable<Field> fields) => fields
+        .Where(field => field.Type is FieldType.Text or FieldType.AutoNumber)
+        .Sum(field => (long?)field.MaxLength ?? LongestInIndex + 1) <= LongestInIndex;
+
     /// <summary>Whether people enter it. What Slipway gives itself nobody enters or changes.</summary>
     public bool IsEntered => Type != FieldType.AutoNumber;
 }

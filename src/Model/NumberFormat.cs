@@ -7,6 +7,13 @@ namespace Slipway.Model;
 public sealed partial class NumberFormat
 {
     private const int Longest = 40;
+
+    /// <summary>
+    /// No number has more characters: writing each letter of a format in the one way that is kept makes at most three of
+    /// it, and what is counted has at most 19 digits.
+    /// </summary>
+    public const int LongestNumber = (3 * Longest) + 19;
+
     private const string Year = "{year}";
 
     private readonly string _before;

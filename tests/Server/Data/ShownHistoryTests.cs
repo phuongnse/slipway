@@ -108,6 +108,22 @@ public sealed class ShownHistoryTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task What_referred_to_another_kind_of_record_is_left_out()
+    {
+        var made = await AddAsync([("days", "7"), ("holder", $"{_a}")], New(_a, "1"));
+        await _records.UpdateAsync(_all, "permit", made, Companies.Record(("holder", "")), Cancel);
+
+        // Now "holder" is another permit, which the company that was there is not.
+        var application = With([Companies.Days, Companies.To("holder", "permit")], _lines);
+        _records = await _opened.FitAsync(application with
+        {
+            Entities = application.Entities.ToDictionary(entity => entity.Key, entity => entity.Key == "permit" ? entity.Value with { ShownBy = ["days"] } : entity.Value),
+        }, Cancel);
+
+        Assert.Equal(["2 Somebody:", "1 Somebody added: days ->7; lines Added company ->A days ->1"], await SaidAsync(made.Id));
+    }
+
+    [Fact]
     public async Task Only_whoever_may_read_a_record_learns_what_happened_to_it()
     {
         var made = await AddAsync([], New(_a, "1"));

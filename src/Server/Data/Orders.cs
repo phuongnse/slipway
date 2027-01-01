@@ -6,7 +6,8 @@ namespace Slipway.Server.Data;
 
 /// <summary>
 /// The orders in which the records of an application can stand, and the indexes that hold them ready. A list gives one
-/// page, and with an index PostgreSQL reads little more than that, however many records there are.
+/// page. With an index, PostgreSQL reads little more than it shows for the first pages, however many records there are.
+/// For a later page it still reads past all that comes before.
 /// </summary>
 /// <param name="language">What PostgreSQL calls the order of texts.</param>
 /// <param name="version">That of the library which knows the orders. Another one can put the same texts in another order.</param>
@@ -63,7 +64,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
     private IEnumerable<OrderIndex> IndexesOver(string entity, List<Field> fields)
     {
         // An index that cannot take a text would let no record with it in.
-        if (fields.Any(field => field is { Type: FieldType.Text, MaxLength: null }) || fields.Sum(field => field.MaxLength ?? 0) > Field.LongestInIndex)
+        if (!Field.FitInIndex(fields))
         {
             yield break;
         }

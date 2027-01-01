@@ -225,6 +225,32 @@ public sealed class ApplicationFolderTests : IDisposable
         Assert.Equal(["code"], application.Entities["permit"].SortedBy);
     }
 
+    /// <summary>A company is known by its number and its name. A permit can be sorted by its company.</summary>
+    [Theory]
+    [InlineData(""" "maxLength": 300 """, true, true)]
+    [InlineData(""" "maxLength": 500 """, true, false)]
+    [InlineData(""" "required": false """, true, false)]
+    // Where some have none, all of them are read and sorted anyway.
+    [InlineData(""" "required": false """, false, true)]
+    public void A_list_is_sorted_by_a_required_reference_only_when_an_index_takes_what_the_others_are_known_by(string name, bool required, bool sorted)
+    {
+        var (_, problems) = Read(new(_files)
+        {
+            [Company] = $$"""
+                { {{Label}}, "shownBy": ["number", "name"], "fields": [
+                  { "name": "number", {{Label}}, "type": "autoNumber", "format": "C-{0}" }, { "name": "name", {{Label}}, "type": "text", {{name}} }] }
+                """,
+            ["entities/permit.json"] = $$"""
+                { {{Label}}, "sortedBy": ["company"], "fields": [
+                  { "name": "company", {{Label}}, "type": "reference", "to": "company", "required": {{(required ? "true" : "false")}} }] }
+                """,
+        });
+
+        Assert.Equal(
+            sorted ? [] : [(ProblemCode.Value, "entities/permit.json", "/sortedBy/0")],
+            problems.Select(problem => (problem.Code, problem.File, problem.Place)));
+    }
+
     [Theory]
     [InlineData("""{ "entity": "permit", "may": ["read"] }""", "/records/0")]
     [InlineData("""{ "entity": "company", "may": ["create", "update"] }, { "entity": "permit", "may": ["create"] }""", "/records/1")]

@@ -128,17 +128,23 @@ public sealed class Records
         var referred = entries.SelectMany(entry => ReferredTo(allowed.Fields, entry.Fields, null).Concat(
             allowed.Rows.SelectMany(kind => entry.Rows.GetValueOrDefault(kind.Name, []).SelectMany(row => ReferredTo(kind.Fields, row.Changes, row.Unchanged)))));
         var references = new Dictionary<string, string>();
+        var there = new HashSet<(string To, Guid Id)>();
         foreach (var group in referred.Distinct().GroupBy(one => one.To))
         {
             await using var ask = Command($"SELECT {Sql.Id}, {TextOf(group.Key, Own)} FROM {_sql.Table(group.Key)} {Own} WHERE {Sql.Id} = ANY ($1)", [group.Select(one => one.Id).ToArray()], connection);
             await using var reader = await ask.ExecuteReaderAsync(cancel);
             while (await reader.ReadAsync(cancel))
             {
+                there.Add((group.Key, reader.GetGuid(0)));
                 references[reader.GetGuid(0).ToString()] = reader.GetString(1);
             }
         }
 
-        return new HistoryPage(entries, references, total);
+        // No record ever goes away. So an id that is not there is from a time when the field referred to another entity.
+        return new HistoryPage(
+            [.. entries.Select(entry => History.Only(allowed, (field, value) => value is null || field.To is not { } to || there.Contains((to, Guid.Parse(value))), entry))],
+            references,
+            total);
 
         static IEnumerable<(string To, Guid Id)> ReferredTo(IReadOnlyList<Field> fields, IReadOnlyDictionary<string, Change> changes, IReadOnlyDictionary<string, string>? unchanged) =>
             ReferencesAmong(fields).SelectMany(field => new[] { changes.GetValueOrDefault(field.Name)?.Old, changes.GetValueOrDefault(field.Name)?.New, unchanged?.GetValueOrDefault(field.Name) }
@@ -500,7 +506,7 @@ public sealed record EnteredRow(IReadOnlyDictionary<string, string?> Values, Gui
 public sealed record FoundRecord(Guid Id, string Text);
 
 /// <summary>In which order records are listed, as the first language of the application has it. Records without a value come last.</summary>
-/// <param name="By">A field, or nothing for the first one.</param>
+/// <param name="By">One of the fields in SortedBy of the entity, or nothing for the first of those.</param>
 public readonly record struct RecordOrder(string? By, bool Descending);
 
 /// <param name="Total">How many records there are on all pages.</param>
