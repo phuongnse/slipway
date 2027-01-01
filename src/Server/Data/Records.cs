@@ -49,8 +49,9 @@ public sealed class Records
     }
 
     /// <param name="page">Which page, from 0.</param>
+    /// <param name="only">The condition for a record to be in the list, or null when all are.</param>
     /// <exception cref="RefusedRecordException">No role allows it, or the entity does not say that its records can be sorted by this.</exception>
-    public async Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, CancellationToken cancel = default)
+    public async Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, Expression? only = null, CancellationToken cancel = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
         var (_, fields, _, sortedBy, _, _) = Allowed(person, RecordAction.Read, entity);
@@ -62,14 +63,17 @@ public sealed class Records
 
         // First which records are on the page, and then all that is shown of these few.
         var (from, by) = _orders.Of(entity, fields.Single(field => field.Name == name), order.Descending);
-        await using var command = _source.CreateCommand(
+        var where = only is null ? "" : $" WHERE {SqlCondition.Of(only, Own)}";
+        object?[] asking = only?.NamesPerson == true ? [person.Id] : [];
+        await using var batch = _source.CreateBatch();
+        batch.BatchCommands.Add(Part($"SELECT count(*) FROM {_sql.Table(entity)} {Own}{where}", asking));
+        batch.BatchCommands.Add(Part(
             $"""
-            SELECT count(*) FROM {_sql.Table(entity)};
             {Select(entity, _keys, fields)}
-            WHERE {Own}.{Sql.Id} = ANY (ARRAY(SELECT {Own}.{Sql.Id} FROM {from} ORDER BY {by} LIMIT {PageSize} OFFSET {(long)page * PageSize}))
+            WHERE {Own}.{Sql.Id} = ANY (ARRAY(SELECT {Own}.{Sql.Id} FROM {from}{where} ORDER BY {by} LIMIT {PageSize} OFFSET {(long)page * PageSize}))
             ORDER BY {by}
-            """);
-        await using var reader = await command.ExecuteReaderAsync(cancel);
+            """, asking));
+        await using var reader = await batch.ExecuteReaderAsync(cancel);
         await reader.ReadAsync(cancel);
         var total = reader.GetInt64(0);
         await reader.NextResultAsync(cancel);

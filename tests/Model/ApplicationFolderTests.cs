@@ -25,6 +25,9 @@ public sealed class ApplicationFolderTests : IDisposable
     /// <summary>A file, what it says instead, and the one problem that comes of it with its place.</summary>
     public static TheoryData<string, string, ProblemCode, string> Mistakes => new()
     {
+        { "pages/companies.json", """{ "label": { "vi": "A", "en": "A" }, "content": [{ "show": "table", "of": "company", "only": "colour == 'red'" }] }""", ProblemCode.Unknown, "/content/0/only" },
+        { "pages/companies.json", """{ "label": { "vi": "A", "en": "A" }, "content": [{ "show": "table", "of": "company", "only": "code" }] }""", ProblemCode.Value, "/content/0/only" },
+        { "pages/companies.json", """{ "label": { "vi": "A", "en": "A" }, "content": [{ "show": "table", "of": "company", "only": "code != 'A'", "actions": ["create", "update"] }] }""", ProblemCode.Value, "/content/0" },
         { "application.json", """{ "name": "permits", "languages": [], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/languages" },
         { "application.json", """{ "name": "permits", "languages": ["vi", "en", "vi"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Twice, "/languages/2" },
         { "application.json", """{ "name": "permits", "languages": ["vi", "english"], "timeZone": "Asia/Ho_Chi_Minh" }""", ProblemCode.Value, "/languages/1" },

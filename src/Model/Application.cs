@@ -159,7 +159,11 @@ public abstract record Part(string Of, IReadOnlyList<RecordAction> Actions);
 /// <summary>The records of an entity.</summary>
 /// <param name="Opens">The page on which one of them is shown, added and changed, or null when there is none. With one, the table has no actions of its own.</param>
 /// <param name="Fields">Those that have a column, in the order of the columns.</param>
-public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens, IReadOnlyList<string> Fields) : Part(Of, Actions);
+/// <param name="Only">
+/// The condition for a record to be in the table, or null when all are. It spares people what does not matter to them
+/// there, and protects nothing: whoever may read the records can read all.
+/// </param>
+public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens, IReadOnlyList<string> Fields, Expression? Only = null) : Part(Of, Actions);
 
 /// <summary>One record with all its rows. It is alone on its page, which a table opens and no menu has.</summary>
 /// <param name="Workflows">Those that can be run there, in the order of their buttons.</param>

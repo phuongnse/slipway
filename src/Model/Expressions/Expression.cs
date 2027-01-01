@@ -6,26 +6,39 @@ namespace Slipway.Model.Expressions;
 /// that with and, or, not and ( ). Whole numbers can be added with + and -. One that gives a value to write can also name
 /// <c>today()</c>, <c>addDays(today(), 30)</c>, <c>currentRecord()</c>, and fields of a record that this one refers to, such
 /// as <c>company.name</c>. It can only read, and always comes to an end. One that could go wrong with some record is refused
-/// when the file is read.
+/// when the file is read. Only a step that counts on from a date which it wrote itself could still leave the year 9999,
+/// after very many times.
 /// </summary>
 public sealed class Expression
 {
-    private readonly Node _root;
+    /// <summary>What calls whoever is asking.</summary>
+    public const string CurrentUser = Checker.CurrentUser;
 
     private Expression(Node root)
     {
-        _root = root;
-        Named = [.. ThroughIn(root).Distinct()];
+        Root = root;
+        Named = [.. In(root).OfType<ThroughNode>().Select(node => node.Through).Distinct()];
     }
+
+    /// <summary>All of it, for whoever answers it in another way than here. What it means has to be the same there.</summary>
+    public Node Root { get; }
 
     /// <summary>What it names of other records. Whoever asks for its value has to find these first.</summary>
     public IReadOnlyList<Through> Named { get; }
 
+    /// <summary>Whether the answer can be another one for somebody else.</summary>
+    public bool NamesPerson => In(Root).Any(node => node is CallNode { Name: CurrentUser });
+
+    /// <summary>The conditions that all have to be true for this one to be true: those that it joins with and, or itself.</summary>
+    public IReadOnlyList<Expression> Parts => Root is PairNode { Joining: Joining.And } pair
+        ? [.. new Expression(pair.Left).Parts, .. new Expression(pair.Right).Parts]
+        : [this];
+
     /// <summary>Whether it is the record itself, which is another one each time.</summary>
-    public bool IsCurrentRecord => _root is CallNode { Name: Checker.CurrentRecord };
+    public bool IsCurrentRecord => Root is CallNode { Name: Checker.CurrentRecord };
 
     /// <summary>The field of the record whose value it is as it stands there, or null when it is something else.</summary>
-    public string? Field => (_root as FieldNode)?.Name;
+    public string? Field => (Root as FieldNode)?.Name;
 
     /// <param name="fields">Those that it can name.</param>
     /// <exception cref="ExpressionException">It is no condition.</exception>
@@ -49,10 +62,10 @@ public sealed class Expression
     /// <summary>Answers a condition.</summary>
     /// <param name="values">What the record has in each field: a text, a long, a date, the id of a record or of a person, or null for nothing.</param>
     /// <param name="person">Who is asking.</param>
-    public bool IsTrue(IReadOnlyDictionary<string, object?> values, Guid person) => (bool)Of(_root, new Situation(values, person))!;
+    public bool IsTrue(IReadOnlyDictionary<string, object?> values, Guid person) => (bool)Of(Root, new Situation(values, person))!;
 
     /// <returns>A value as those of the record are.</returns>
-    public object? ValueOf(Situation now) => Of(_root, now);
+    public object? ValueOf(Situation now) => Of(Root, now);
 
     private static object? Of(Node node, Situation now)
     {
@@ -68,14 +81,14 @@ public sealed class Expression
             CallNode { Name: Checker.Today } => now.Today,
             CallNode { Name: Checker.AddDays } add => ((DateOnly)Of(add.Given[0], now)!).AddDays((int)Whole(add.Given[1])),
             NotNode not => !Is(not.Operand),
-            PairNode { Operator: Operator.And } pair => Is(pair.Left) && Is(pair.Right),
-            PairNode { Operator: Operator.Or } pair => Is(pair.Left) || Is(pair.Right),
-            PairNode { Operator: Operator.Plus } sum => Whole(sum.Left) + Whole(sum.Right),
-            PairNode { Operator: Operator.Minus } sum => Whole(sum.Left) - Whole(sum.Right),
+            PairNode { Joining: Joining.And } pair => Is(pair.Left) && Is(pair.Right),
+            PairNode { Joining: Joining.Or } pair => Is(pair.Left) || Is(pair.Right),
+            PairNode { Joining: Joining.Plus } sum => Whole(sum.Left) + Whole(sum.Right),
+            PairNode { Joining: Joining.Minus } sum => Whole(sum.Left) - Whole(sum.Right),
 
             // Nothing is the same as nothing, and something else than every value.
-            PairNode { Operator: Operator.Same } pair => Equals(Of(pair.Left, now), Of(pair.Right, now)),
-            PairNode { Operator: Operator.Other } pair => !Equals(Of(pair.Left, now), Of(pair.Right, now)),
+            PairNode { Joining: Joining.Same } pair => Equals(Of(pair.Left, now), Of(pair.Right, now)),
+            PairNode { Joining: Joining.Other } pair => !Equals(Of(pair.Left, now), Of(pair.Right, now)),
             _ => throw new InvalidOperationException($"Nothing says the value of {node}."),
         };
 
@@ -84,14 +97,14 @@ public sealed class Expression
         long Whole(Node part) => (long)Of(part, now)!;
     }
 
-    private static IEnumerable<Through> ThroughIn(Node node) => node switch
+    /// <returns>A part and all that is in it.</returns>
+    private static IEnumerable<Node> In(Node node) => (node switch
     {
-        ThroughNode through => [through.Through],
-        CallNode call => call.Given.SelectMany(ThroughIn),
-        NotNode not => ThroughIn(not.Operand),
-        PairNode pair => ThroughIn(pair.Left).Concat(ThroughIn(pair.Right)),
-        _ => [],
-    };
+        CallNode call => call.Given,
+        NotNode not => [not.Operand],
+        PairNode pair => [pair.Left, pair.Right],
+        _ => (IEnumerable<Node>)[],
+    }).SelectMany(In).Prepend(node);
 }
 
 /// <summary>A field of another record, which a field of this one refers to.</summary>

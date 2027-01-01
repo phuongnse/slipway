@@ -17,15 +17,22 @@ internal static class RecordsApi
             records.WithMetadata(new ProducesResponseTypeMetadata(status, typeof(Refused), ["application/json"]));
         }
 
-        records.MapGet("", async Task<Results<Ok<Listed>, BadRequest>> (
-            string entity, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel, string? sort = null, bool descending = false, int page = 0) =>
+        records.MapGet("", async Task<Results<Ok<Listed>, BadRequest, NotFound>> (
+            string entity, [FromServices] Records from, [FromServices] Application application, ClaimsPrincipal person, CancellationToken cancel,
+            string? list = null, string? sort = null, bool descending = false, int page = 0) =>
         {
             if (page < 0)
             {
                 return TypedResults.BadRequest();
             }
 
-            var (found, total) = await from.ListAsync(SignIn.PersonOf(person), entity, new RecordOrder(sort, descending), page, cancel);
+            var table = list is null ? null : ListName.Find(application, entity, list);
+            if (list is not null && table is null)
+            {
+                return TypedResults.NotFound();
+            }
+
+            var (found, total) = await from.ListAsync(SignIn.PersonOf(person), entity, new RecordOrder(sort, descending), page, table?.Only, cancel);
             return TypedResults.Ok(new Listed([.. found.Select(ListedRecord.Of)], total, Records.PageSize));
         });
         records.MapGet("/{id:guid}", async (string entity, Guid id, [FromServices] Records from, ClaimsPrincipal person, CancellationToken cancel) =>

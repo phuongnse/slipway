@@ -220,6 +220,17 @@ public sealed class WorkflowFilesTests : IDisposable
     }
 
     [Fact]
+    public void A_workflow_cannot_create_twice_what_may_be_there_once_for_a_record()
+    {
+        const string Files = "workflows/issue.json";
+        var files = Issuing(Values, Lines);
+        var one = files[Files][files[Files].IndexOf("{ \"entity\"", StringComparison.Ordinal)..files[Files].LastIndexOf(']')];
+        files[Files] = files[Files].Replace(one, $"{one}, {one}", StringComparison.Ordinal);
+
+        Assert.Equal([(ProblemCode.Twice, "/creates/1")], Read(files).Problems.Select(problem => (problem.Code, problem.Place)));
+    }
+
+    [Fact]
     public void A_mistake_in_an_entity_is_not_told_again_for_what_is_created_from_it()
     {
         foreach (var (entity, name) in new[] { ("company", "days"), ("paper", "holder"), ("card", "until") })

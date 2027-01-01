@@ -3,7 +3,7 @@ namespace Slipway.Tests.Server;
 /// <summary>
 /// The small application of the tests with papers, from which permits are issued. A paper is for a company and has rows
 /// with a company, days and a remark of several lines. Somebody proposes it, and somebody else issues the permit or sends
-/// the paper back with a reason. Officers and programme keepers may do the same.
+/// the paper back with a reason. Officers and programme keepers may do the same. What waits for each has a list of its own.
 /// </summary>
 internal static class Issuing
 {
@@ -68,11 +68,13 @@ internal static class Issuing
                 "values": { "paper": "currentRecord()", "company": "company", "companyName": "company.name", "validFrom": "today()", "validTo": "addDays(today(), company.days - 1)" },
                 "rows": { "parts": { "each": "lines", "values": { "company": "company", "name": "company.name", "days": "days" } } } }] }
             """),
+        ("pages/to-propose.json", """{ "label": { "vi": "Chờ đề nghị", "en": "To propose" }, "content": [{ "show": "table", "of": "paper", "only": "status == 'submitted'", "opens": "paper" }] }"""),
+        ("pages/to-decide.json", """{ "label": { "vi": "Chờ quyết định", "en": "To decide" }, "content": [{ "show": "table", "of": "paper", "only": "status == 'proposed' and proposedBy != currentUser()", "opens": "paper" }] }"""),
         ("pages/companies.json", """{ "label": { "vi": "Đơn", "en": "Papers" }, "content": [{ "show": "table", "of": "paper", "opens": "paper" }] }"""),
         ("pages/paper.json", """{ "label": { "vi": "Đơn", "en": "Paper" }, "content": [{ "show": "record", "of": "paper", "actions": ["create", "update"], "workflows": ["propose", "issue", "send-back"] }] }"""),
         ("pages/permits.json", """{ "label": { "vi": "Giấy phép", "en": "Permits" }, "content": [{ "show": "table", "of": "permit", "opens": "permit", "fields": ["number", "companyName", "validTo"] }] }"""),
         ("pages/permit.json", """{ "label": { "vi": "Giấy phép", "en": "Permit" }, "content": [{ "show": "record", "of": "permit" }] }"""),
-        ("sites/office.json", """{ "label": { "vi": "Văn phòng", "en": "Office" }, "pages": ["companies", "permits"] }"""),
+        ("sites/office.json", """{ "label": { "vi": "Văn phòng", "en": "Office" }, "pages": ["to-propose", "to-decide", "companies", "permits"] }"""),
         ("roles/officer.json", Both),
         ("roles/programme-keeper.json", Both),
     ];

@@ -52,7 +52,7 @@ public sealed class OrdersTests : IAsyncLifetime
             var found = new List<Record>();
             for (var page = 0; page < 4; page++)
             {
-                found.AddRange((await records.ListAsync(_all, "permit", new RecordOrder(field, descending), page, Cancel)).Records);
+                found.AddRange((await records.ListAsync(_all, "permit", new RecordOrder(field, descending), page, cancel: Cancel)).Records);
             }
 
             Assert.Equal(120, found.Select(record => record.Version.Id).Distinct().Count());

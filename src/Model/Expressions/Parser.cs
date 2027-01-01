@@ -37,7 +37,7 @@ internal sealed class Parser
         var left = And();
         while (_next.Kind == TokenKind.Or)
         {
-            left = new PairNode(Take().At, Operator.Or, left, And());
+            left = new PairNode(Take().At, Joining.Or, left, And());
         }
 
         return left;
@@ -48,7 +48,7 @@ internal sealed class Parser
         var left = Not();
         while (_next.Kind == TokenKind.And)
         {
-            left = new PairNode(Take().At, Operator.And, left, Not());
+            left = new PairNode(Take().At, Joining.And, left, Not());
         }
 
         return left;
@@ -61,8 +61,8 @@ internal sealed class Parser
         var left = Sum();
         return _next.Kind switch
         {
-            TokenKind.Same => new PairNode(Take().At, Operator.Same, left, Sum()),
-            TokenKind.Other => new PairNode(Take().At, Operator.Other, left, Sum()),
+            TokenKind.Same => new PairNode(Take().At, Joining.Same, left, Sum()),
+            TokenKind.Other => new PairNode(Take().At, Joining.Other, left, Sum()),
             _ => left,
         };
     }
@@ -73,7 +73,7 @@ internal sealed class Parser
         while (_next.Kind is TokenKind.Plus or TokenKind.Minus)
         {
             var sign = Take();
-            left = new PairNode(sign.At, sign.Kind == TokenKind.Plus ? Operator.Plus : Operator.Minus, left, Value());
+            left = new PairNode(sign.At, sign.Kind == TokenKind.Plus ? Joining.Plus : Joining.Minus, left, Value());
         }
 
         return left;

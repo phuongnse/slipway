@@ -47,7 +47,24 @@ internal sealed class Orders(Application application, Sql sql, string language, 
     /// <summary>The indexes that the lists of the application need.</summary>
     public IEnumerable<OrderIndex> Indexes() => application.Entities
         .SelectMany(entity => entity.Value.SortedBy.Select(name => (Entity: entity.Key, Field: FieldOf(entity.Key, name))))
-        .SelectMany(sorted => IndexesOf(sorted.Entity, sorted.Field)).Distinct();
+        .SelectMany(sorted => IndexesOf(sorted.Entity, sorted.Field))
+        .Concat(application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().SelectMany(IndexesOf)).Distinct();
+
+    /// <summary>
+    /// A table that shows only some records has an index with only those, in the order in which it opens. In another order
+    /// they are read and sorted, which are few beside all. What is asked about the person is no part of the index, and
+    /// looked at while reading.
+    /// </summary>
+    private IEnumerable<OrderIndex> IndexesOf(Table table)
+    {
+        var parts = (table.Only?.Parts ?? []).Where(part => !part.NamesPerson).Select(part => SqlCondition.Of(part)).ToList();
+        if (parts.Count > 0)
+        {
+            var first = FieldOf(table.Of, application.Entities[table.Of].SortedBy[0]);
+            var keys = first.To is null && Field.FitInIndex([first]) ? Ordered([first], descending: false) : Sql.Id;
+            yield return Index(table.Of, [keys], $" WHERE {string.Join(" AND ", parts)}");
+        }
+    }
 
     private IEnumerable<OrderIndex> IndexesOf(string entity, Field field)
     {
@@ -69,17 +86,20 @@ internal sealed class Orders(Application application, Sql sql, string language, 
             yield break;
         }
 
-        string[] keys = [.. KeysOf(fields).Select(key => $"({key})"), Sql.Id];
-        yield return Index(entity, [Sorted(fields, keys, descending: false)]);
+        yield return Index(entity, [Ordered(fields, descending: false)]);
         if (!AlwaysThere(fields))
         {
-            yield return Index(entity, [Sorted(fields, keys, descending: true)]);
+            yield return Index(entity, [Ordered(fields, descending: true)]);
         }
     }
 
-    private OrderIndex Index(string entity, IEnumerable<string> keys)
+    /// <summary>The keys of an index that holds records in the order of these fields.</summary>
+    private string Ordered(List<Field> fields, bool descending) => Sorted(fields, [.. KeysOf(fields).Select(key => $"({key})"), Sql.Id], descending);
+
+    /// <param name="only">Which records it has, when that is not all.</param>
+    private OrderIndex Index(string entity, IEnumerable<string> keys, string only = "")
     {
-        var what = $"{sql.Table(entity)} ({string.Join(", ", keys)})";
+        var what = $"{sql.Table(entity)} ({string.Join(", ", keys)}){only}";
         return new OrderIndex($"{OrderIndex.Begin}{Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes($"{what} {version}")))[..OrderIndex.Digits]}", what);
     }
 
@@ -116,7 +136,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
 }
 
 /// <param name="Name">Says all of the index. One that changes gets another name, and is another index.</param>
-/// <param name="What">The table and what it is sorted by.</param>
+/// <param name="What">The table, what it is sorted by, and which records it has when that is not all.</param>
 internal sealed record OrderIndex(string Name, string What)
 {
     public const string Begin = "order ";
