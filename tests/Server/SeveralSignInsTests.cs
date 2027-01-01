@@ -131,9 +131,58 @@ public sealed partial class SeveralSignInsTests : IAsyncLifetime
         {
             // Keycloak would name the same account again, unless the way to another one leads through signing out there.
             var another = WebUtility.HtmlDecode(Link().Match(await page.Content.ReadAsStringAsync(Cancel)).Groups[1].Value);
+            // The way back from there is the one of signing out, so that only one address has to be registered for that.
+            Assert.Contains($"post_logout_redirect_uri={Uri.EscapeDataString(new Uri(slipway.Address, $"/signout-callback-{signIn}").ToString())}", another, StringComparison.Ordinal);
             using var back = await browser.Http.GetAsync(another, Cancel);
             Assert.Equal(new Uri(slipway.Address, "/"), back.RequestMessage!.RequestUri);
             (await browser.SignInAsync("programme-keeper", site)).Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Where_nobody_can_sign_out_from_elsewhere_the_way_to_another_account_asks_which_one()
+    {
+        await using var slipway = await StartAsync("--signIns:guests:requires:hd", "elsewhere.example");
+        await slipway.OfferNoWayOutAsync("guests");
+        using var browser = new Browser(slipway.Address);
+        using var page = await browser.SignInAsync("officer", Shop);
+        Assert.Equal(HttpStatusCode.Forbidden, page.StatusCode);
+
+        var another = WebUtility.HtmlDecode(Link().Match(await page.Content.ReadAsStringAsync(Cancel)).Groups[1].Value);
+
+        using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false }) { BaseAddress = slipway.Address };
+        Assert.DoesNotContain("prompt=", await LedToAsync(Shop), StringComparison.Ordinal);
+        Assert.Contains("prompt=select_account", await LedToAsync(another), StringComparison.Ordinal);
+
+        async Task<string> LedToAsync(string address)
+        {
+            using var answer = await client.GetAsync(address, Cancel);
+            Assert.Equal(HttpStatusCode.Redirect, answer.StatusCode);
+            Assert.StartsWith(await Keycloak.GuestsAsync(), answer.Headers.Location!.ToString(), StringComparison.Ordinal);
+            return answer.Headers.Location.Query;
+        }
+    }
+
+    [Fact]
+    public async Task Whoever_came_before_something_else_was_asked_of_accounts_has_to_sign_in_again()
+    {
+        await using var slipway = await StartAsync();
+        using var browser = new Browser(slipway.Address);
+        (await browser.SignInAsync("officer", Shop)).Dispose();
+        var cookies = browser.Cookies.GetCookieHeader(slipway.Address);
+
+        await slipway.RestartAsync();
+        Assert.Equal(HttpStatusCode.OK, await AskWithCookiesAsync());
+
+        await slipway.RestartAsync("--signIns:guests:requires:hd", "elsewhere.example");
+        Assert.Equal(HttpStatusCode.Unauthorized, await AskWithCookiesAsync());
+
+        async Task<HttpStatusCode> AskWithCookiesAsync()
+        {
+            using var copy = new HttpClient(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = slipway.Address };
+            copy.DefaultRequestHeaders.Add("Cookie", cookies);
+            using var answer = await copy.GetAsync($"/api{Shop}", Cancel);
+            return answer.StatusCode;
         }
     }
 

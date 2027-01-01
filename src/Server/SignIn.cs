@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
@@ -12,9 +13,9 @@ namespace Slipway.Server;
 /// <summary>
 /// Signs people in with OpenID Connect. That says only who somebody is. An application can have several sign-ins, and
 /// each has a cookie of its own, so that somebody can be signed in through two of them and neither site takes them for
-/// the other. The encrypted cookie holds the id of a session, and the token that signing out needs. Whose session it is
-/// and what they may do is asked again for each request, so a session that is ended and a role that is taken away are
-/// gone at once.
+/// the other. The encrypted cookie holds the id of a session, the token that signing out needs and what was asked of the
+/// account. Whose session it is and what they may do is asked again for each request, so a session that is ended and a
+/// role that is taken away are gone at once. A session from before something else was asked of accounts counts no more.
 /// </summary>
 internal static partial class SignIn
 {
@@ -22,6 +23,12 @@ internal static partial class SignIn
 
     // What the session keeps of where the browser is led when somebody signs out.
     private const string Leads = "leads";
+
+    // What the session keeps of what was asked of the account when it began.
+    private const string Required = "required";
+
+    // In an address, that whoever opens it wants to choose the account with which they sign in.
+    private const string AnotherAccount = "another-account";
 
     private static readonly TimeSpan _length = TimeSpan.FromHours(12);
 
@@ -38,7 +45,7 @@ internal static partial class SignIn
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.ExpireTimeSpan = _length;
                 options.SlidingExpiration = false;
-                options.Events.OnValidatePrincipal = context => KnowAgainAsync(context, name);
+                options.Events.OnValidatePrincipal = context => KnowAgainAsync(context, name, settings);
                 // Only the page leads people to the sign-in. Whoever asks for something else gets a plain answer.
                 options.Events.OnRedirectToLogin = context =>
                 {
@@ -69,15 +76,24 @@ internal static partial class SignIn
                 {
                     context.HandleResponse();
                     // It goes nowhere by itself, or a sign-in that fails would go round in circles.
-                    return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, words => (words.SignInFailed, words.Again));
+                    return Screen.SayAsync(context.HttpContext, StatusCodes.Status400BadRequest, words => (words.SignInFailed(LabelOf(context.HttpContext, name)), words.Again));
                 };
             });
         }
     }
 
     /// <summary>Leads the browser to the sign-in, and from there back to an address of Slipway.</summary>
-    public static Task EnterAsync(HttpContext context, string signIn, string back) =>
-        GoAsync(context, signIn, () => context.ChallengeAsync(ProviderOf(signIn), new AuthenticationProperties { RedirectUri = back }));
+    public static Task EnterAsync(HttpContext context, string signIn, string back)
+    {
+        var properties = new OpenIdConnectChallengeProperties { RedirectUri = back };
+        if (context.Request.Query.ContainsKey(AnotherAccount))
+        {
+            // Or whoever vouches for people may name the account that the browser is signed in with, without asking.
+            properties.Prompt = "select_account";
+        }
+
+        return GoAsync(context, signIn, () => context.ChallengeAsync(ProviderOf(signIn), properties));
+    }
 
     /// <returns>Who has come through this sign-in, and where signing out leads from there, or null when nobody has.</returns>
     public static async Task<(Person Person, IReadOnlyList<string> LeadsTo)?> KnowAsync(HttpContext context, string signIn) =>
@@ -126,7 +142,7 @@ internal static partial class SignIn
         {
             // Before anything is kept of somebody who has no business here.
             context.HandleResponse();
-            await RefuseAsync(context.HttpContext, signIn, provider, idToken);
+            await RefuseAsync(context, signIn, provider, idToken);
             return;
         }
 
@@ -140,22 +156,41 @@ internal static partial class SignIn
         // It leads to where people sign out there, and then it may be to where they sign in.
         context.Properties!.Items[Leads] = string.Join(' ', new[] { provider.EndSessionEndpoint, provider.AuthorizationEndpoint }
             .Where(address => !string.IsNullOrEmpty(address)).Select(address => new Uri(address).GetLeftPart(UriPartial.Authority)).Distinct());
+        context.Properties!.Items[Required] = RequiredBy(settings);
     }
+
+    private static string RequiredBy(SignInSettings settings) => JsonSerializer.Serialize(settings.Requires.OrderBy(required => required.Key, StringComparer.Ordinal));
 
     /// <summary>
-    /// Says that an account cannot be used. Whoever vouches for it still knows the browser and would name the same one
-    /// again, so the way to another leads through signing out there, as far as that can be done from here.
+    /// Says that an account cannot be used. Whoever vouches for it still knows the browser and could name the same one
+    /// again, so the way to another leads through signing out there. Where that cannot be done from here, it leads back
+    /// to where the person was going, and asks there to let them choose the account.
     /// </summary>
-    private static Task RefuseAsync(HttpContext context, string signIn, OpenIdConnectConfiguration provider, string idToken)
+    private static Task RefuseAsync(TokenValidatedContext context, string signIn, OpenIdConnectConfiguration provider, string idToken)
     {
+        // The way back from signing out is the same as for whoever signs out, so that one address is registered for both.
         var another = provider.EndSessionEndpoint is { Length: > 0 } end
-            ? new OpenIdConnectMessage { IssuerAddress = end, IdTokenHint = idToken, PostLogoutRedirectUri = $"{context.Request.Scheme}://{context.Request.Host}/" }.CreateLogoutRequestUrl()
-            : "/";
-        return Screen.SayAsync(context, StatusCodes.Status403Forbidden, words => (words.NotThisAccount(LabelOf(context, signIn)), [(words.AnotherAccount, another)]));
+            ? new OpenIdConnectMessage
+            {
+                IssuerAddress = end,
+                IdTokenHint = idToken,
+                PostLogoutRedirectUri = $"{context.Request.Scheme}://{context.Request.Host}{context.Options.SignedOutCallbackPath}",
+                // It says where that way goes on to.
+                State = context.Options.StateDataFormat.Protect(new AuthenticationProperties { RedirectUri = "/" }),
+            }.CreateLogoutRequestUrl()
+            : $"{context.Properties!.RedirectUri}?{AnotherAccount}";
+        return Screen.SayAsync(context.HttpContext, StatusCodes.Status403Forbidden, words => (words.NotThisAccount(LabelOf(context.HttpContext, signIn)), [(words.AnotherAccount, another)]));
     }
 
-    private static async Task KnowAgainAsync(CookieValidatePrincipalContext context, string signIn)
+    private static async Task KnowAgainAsync(CookieValidatePrincipalContext context, string signIn, SignInSettings settings)
     {
+        if (!context.Properties.Items.TryGetValue(Required, out var required) || required != RequiredBy(settings))
+        {
+            // Only signing in again shows whether the account has what is asked for now.
+            context.RejectPrincipal();
+            return;
+        }
+
         var session = context.Principal!.FindFirst(SessionClaim)!;
         var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), signIn);
         if (person is null)

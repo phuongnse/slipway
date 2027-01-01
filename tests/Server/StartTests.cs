@@ -76,6 +76,8 @@ public class StartTests
     [InlineData("signIns:officers:requires", "example.com", "signIns:officers:requires")]
     [InlineData("signIns:officers:requires:hd", "", "signIns:officers:requires")]
     [InlineData("signIns:guests:address", "https://example.com", "signIns:guests")]
+    // The name from before there could be several.
+    [InlineData("signIn:officers:requires:hd", "example.com", "signIn")]
     public async Task A_setting_of_a_sign_in_that_says_nothing_is_told(string setting, string value, string told)
     {
         string[] settings = [.. Installation.Settings("Host=127.0.0.1;Port=1", "http://127.0.0.1:1"), $"--{setting}={value}"];

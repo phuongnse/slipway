@@ -14,13 +14,15 @@ internal sealed class Installation : IAsyncDisposable
 {
     private static readonly string _permits = PermitsFolder();
 
-    private readonly WebApplication _app;
+    private readonly string[] _args;
     private readonly string _database;
     private readonly string _application;
+    private WebApplication _app;
 
-    private Installation(WebApplication app, string database, string application)
+    private Installation(WebApplication app, string[] args, string database, string application)
     {
         _app = app;
+        _args = args;
         _database = database;
         _application = application;
     }
@@ -43,9 +45,22 @@ internal sealed class Installation : IAsyncDisposable
         var application = changes.Length == 0 ? _permits : CopyWith(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
-        var app = await SlipwayServer.BuildAsync([.. Settings(database, keycloak, application), .. settings]);
+        string[] args = [.. Settings(database, keycloak, application), .. settings];
+        return new Installation(await ServeAsync(args), args, database, application);
+    }
+
+    /// <summary>Stops Slipway and starts it again on the same database, with these settings beside those that it had. Its address is another then.</summary>
+    public async Task RestartAsync(params string[] settings)
+    {
+        await _app.DisposeAsync();
+        _app = await ServeAsync([.. _args, .. settings]);
+    }
+
+    private static async Task<WebApplication> ServeAsync(string[] args)
+    {
+        var app = await SlipwayServer.BuildAsync(args);
         await app.StartAsync(TestContext.Current.CancellationToken);
-        return new Installation(app, database, application);
+        return app;
     }
 
     /// <summary>Lets somebody sign in who has these roles, and no others.</summary>
@@ -75,6 +90,8 @@ internal sealed class Installation : IAsyncDisposable
         var provider = _app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get($"{signIn}:provider");
         var configuration = await provider.ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
         configuration.EndSessionEndpoint = null;
+        // Nor does Google take a request ahead of the browser, so what is asked of it stands in the address.
+        configuration.PushedAuthorizationRequestEndpoint = null;
     }
 
     /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>

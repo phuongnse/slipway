@@ -11,6 +11,9 @@ internal static class Settings
     private const string AllSignIns = "signIns";
     private const string Requires = "requires";
 
+    // What the settings of the one sign-in were under before there could be several.
+    private const string OneSignIn = "signIn";
+
     private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires];
 
     public static Application? Application(IConfiguration settings, List<Problem> problems)
@@ -35,6 +38,12 @@ internal static class Settings
         {
             problems.Add(new Problem(ProblemCode.Unknown, "", "",
                 $"The setting {other.Path} is for a sign-in that the application does not have. It has: {string.Join(", ", application.SignIns.Keys.Order(StringComparer.Ordinal))}."));
+        }
+
+        // Only the top has environment variables among its settings, so not every name there can be checked. This one can.
+        if (settings.GetSection(OneSignIn).GetChildren().Any())
+        {
+            problems.Add(new Problem(ProblemCode.Unknown, "", "", $"There is no setting {OneSignIn}. Those of a sign-in are under {AllSignIns} and its name, such as {AllSignIns}:officers:address."));
         }
 
         return application.SignIns.Keys.Select(name => (name, SignIn(settings, name, problems))).Where(one => one.Item2 is not null).ToDictionary(one => one.name, one => one.Item2!);

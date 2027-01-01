@@ -54,7 +54,11 @@ public sealed partial class PageTests : IAsyncLifetime
     {
         using var browser = new Browser(_slipway.Address);
 
-        await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/signin-officers?code=old&state=old", HttpStatusCode.BadRequest);
+        var (vietnamese, english) = await AssertSpeaksTheLanguageOfTheBrowserAsync(browser, "/signin-officers?code=old&state=old", HttpStatusCode.BadRequest);
+
+        // With several sign-ins, people can tell which one it was.
+        Assert.Contains("Nhân viên", WebUtility.HtmlDecode(vietnamese), StringComparison.Ordinal);
+        Assert.Contains("Staff", WebUtility.HtmlDecode(english), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -74,7 +78,8 @@ public sealed partial class PageTests : IAsyncLifetime
     }
 
     /// <summary>Asks with a browser in Vietnamese, in English and in French. Slipway speaks the first two, and the application has Vietnamese first.</summary>
-    private static async Task AssertSpeaksTheLanguageOfTheBrowserAsync(Browser browser, string address, HttpStatusCode status)
+    /// <returns>What the heading says in Vietnamese and in English.</returns>
+    private static async Task<(string Vietnamese, string English)> AssertSpeaksTheLanguageOfTheBrowserAsync(Browser browser, string address, HttpStatusCode status)
     {
         var vietnamese = await SayAsync(browser, address, status, "vi-VN");
         var english = await SayAsync(browser, address, status, "en-GB");
@@ -85,6 +90,7 @@ public sealed partial class PageTests : IAsyncLifetime
         Assert.NotEqual(vietnamese.Heading, english.Heading);
         Assert.NotEqual(vietnamese.Link, english.Link);
         Assert.Equal(vietnamese, french);
+        return (vietnamese.Heading, english.Heading);
     }
 
     /// <returns>The language that the page names, and what its heading and its link say.</returns>

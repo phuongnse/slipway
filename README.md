@@ -59,9 +59,12 @@ Where that is, you say when you start Slipway, under the name of the file. For `
 | `signIns:officers:secret` | What Slipway proves with that it is Slipway. You get it there too. |
 | `signIns:officers:requires:hd` | The domain that an account has to be of, such as `example.com` |
 
-**Do not leave out the last one with Google**, or everybody with a Google account can sign in. They could do nothing without a role, but they have no business there. `hd` is what Google calls the domain. Another provider can have another name for what you want to ask for.
+**Do not leave out the last one with Google**, or everybody with a Google account can sign in. They could do nothing without a role, but they have no business there. `hd` is what Google calls the domain. Another provider can have another name for what you want to ask for. When you change what is asked for, everybody who came through that sign-in has to sign in again.
 
-When you register Slipway, you are asked where people come back to. That is the address of Slipway with `/signin-officers` after it.
+When you register Slipway, you are asked which addresses people may be sent back to. Each is the address of Slipway with this after it:
+
+- `/signin-officers`, for after signing in.
+- `/signout-callback-officers`, for after signing out. Keycloak and Microsoft Entra ID need this one too. Google does not, since it cannot sign people out for Slipway.
 
 An environment variable has two underscores in place of each colon, such as `signIns__officers__secret`.
 
