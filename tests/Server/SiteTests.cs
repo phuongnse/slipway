@@ -32,6 +32,8 @@ public sealed partial class SiteTests : IAsyncLifetime
         var table = Assert.Single(page.GetProperty("content").EnumerateArray());
         Assert.Equal((mayWrite, mayWrite), (table.GetProperty("mayCreate").GetBoolean(), table.GetProperty("mayUpdate").GetBoolean()));
         Assert.Equal(["code", "name"], table.GetProperty("fields").EnumerateArray().Select(field => field.GetProperty("name").GetString()));
+        Assert.Equal(["code", "name"], table.GetProperty("sortedBy").EnumerateArray().Select(field => field.GetString()));
+        Assert.Equal("Asia/Ho_Chi_Minh", site.GetProperty("timeZone").GetString());
     }
 
     [Fact]

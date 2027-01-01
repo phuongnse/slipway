@@ -1,5 +1,5 @@
 import type { Reason } from '../api'
-import type { FieldProblemCode, FieldView } from '../server'
+import type { FieldProblemCode, FieldView, RowWas } from '../server'
 
 /**
  * What Slipway itself says in the browser. The pages that the server writes itself have their words in
@@ -30,6 +30,15 @@ export interface Words {
   typeToSearch: string
   searching: string
   nothingFound: string
+  history: string
+  when: string
+  who: string
+  what: string
+  recordAdded: string
+  /** What happened to a row. */
+  rowWas: Record<RowWas, string>
+  /** Where there is no value. */
+  nothing: string
   range: (from: number, to: number, total: number) => string
   /** Of a field. Rows can be too many, and a field cannot. */
   wrong: Record<Exclude<FieldProblemCode, 'tooMany'>, (field: FieldView) => string>
@@ -60,6 +69,13 @@ export const en: Words = {
   typeToSearch: 'Type to search',
   searching: 'Searching…',
   nothingFound: 'Nothing found.',
+  history: 'History',
+  when: 'When',
+  who: 'Who',
+  what: 'What',
+  recordAdded: 'Added',
+  rowWas: { added: 'row added', changed: 'row changed', removed: 'row removed' },
+  nothing: 'empty',
   range: (from, to, total) => `${from}–${to} of ${total}`,
   wrong: {
     unknown: () => 'This is no longer asked for. Load the page again.',

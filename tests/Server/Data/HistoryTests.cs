@@ -3,7 +3,7 @@ using Slipway.Server.Data;
 
 namespace Slipway.Tests.Server.Data;
 
-/// <summary>What is remembered of a change. Nothing shows it yet, so the tests ask the database.</summary>
+/// <summary>What is remembered of a change, as the database keeps it for good.</summary>
 public sealed class HistoryTests : IAsyncLifetime
 {
     private static readonly Person _writer = Companies.Person("writer");

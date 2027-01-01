@@ -20,11 +20,12 @@ internal static class Companies
     /// <summary>Where the records of an entity lie, for a test that reaches around Slipway.</summary>
     public static string Table(string entity) => $"\"app-companies\".\"{entity}\"";
 
+    /// <summary>Its lists can be sorted by every field, and open in the order of the first.</summary>
     public static Application With(params Field[] fields) => new(
         "companies",
         ["en"],
         TimeZoneInfo.Utc,
-        new Dictionary<string, Entity> { ["company"] = new(Label, fields, [], []) },
+        new Dictionary<string, Entity> { ["company"] = new(Label, fields, [], [.. fields.Select(field => field.Name)], []) },
         new Dictionary<string, Page>(),
         new Dictionary<string, Role>
         {
@@ -39,10 +40,16 @@ internal static class Companies
         var application = With(company);
         return application with
         {
-            Entities = new Dictionary<string, Entity> { ["company"] = new(Label, company, shownBy, []), ["permit"] = new(Label, permit, [], []) },
+            Entities = new Dictionary<string, Entity> { ["company"] = application.Entities["company"] with { ShownBy = shownBy }, ["permit"] = With(permit).Entities["company"] },
             Roles = application.Roles.ToDictionary(role => role.Key, role => new Role([.. role.Value.Records, .. role.Value.Records.Select(grant => grant with { Entity = "permit" })])),
         };
     }
+
+    /// <summary>The same with lists of companies that can be sorted by these fields only.</summary>
+    public static Application SortedBy(Application application, params string[] fields) => application with
+    {
+        Entities = application.Entities.ToDictionary(entity => entity.Key, entity => entity.Key == "company" ? entity.Value with { SortedBy = fields } : entity.Value),
+    };
 
     public static Field To(string name, string entity) => new(name, Label, FieldType.Reference, Required: false, Unique: false, MaxLength: null, Min: null, Max: null, Choices: [], To: entity);
 

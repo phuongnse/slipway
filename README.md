@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. Slipway remembers who changed what, though no page shows that yet. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
 
 ## Try it
 

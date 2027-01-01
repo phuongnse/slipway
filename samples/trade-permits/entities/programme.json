@@ -1,6 +1,7 @@
 {
   "label": { "vi": "Chương trình", "en": "Programme" },
   "shownBy": ["name"],
+  "sortedBy": ["name", "direction", "days"],
   "fields": [
     {
       "name": "name",

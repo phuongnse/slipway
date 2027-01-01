@@ -1,6 +1,7 @@
 {
   "label": { "vi": "Doanh nghiệp", "en": "Company" },
   "shownBy": ["code", "name"],
+  "sortedBy": ["code", "name"],
   "fields": [
     {
       "name": "code",

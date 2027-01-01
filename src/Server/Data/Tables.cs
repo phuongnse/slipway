@@ -4,11 +4,11 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// Makes the tables fit an application. It never removes a table, a column or a record: all that it drops is a rule that
-/// the application no longer has. When something is there that the application does not have, or a record breaks a new
+/// Makes the tables fit an application. It never removes a table, a column or a record: all that it drops is a rule or an
+/// order that the application no longer has. When something is there that the application does not have, or a record breaks a new
 /// rule, that is a problem, and nothing is changed.
 /// </summary>
-internal sealed class Tables(Application application, Sql sql, NpgsqlConnection connection)
+internal sealed class Tables(Application application, Sql sql, Orders orders, NpgsqlConnection connection)
 {
     private readonly List<Problem> _problems = [];
     private readonly List<KeptTable> _wanted = [.. KeptTable.Of(application)];
@@ -41,6 +41,7 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
             return (new Dictionary<string, string>(), [.. _problems.OrderBy(problem => problem.File, StringComparer.Ordinal)]);
         }
 
+        await FitIndexesAsync(cancel);
         rules = await ReadRulesAsync(cancel);
         var unique = application.Entities
             .SelectMany(entity => entity.Value.Fields.Where(field => field.Unique).Select(field => (Name: rules[(entity.Key, Rule.Unique(field.Name))], Field: field.Name)))
@@ -127,6 +128,32 @@ internal sealed class Tables(Application application, Sql sql, NpgsqlConnection 
                 // After a problem nothing is kept, and adding a rule to records with one can fail: an index takes no very long text.
                 await RunAsync($"ALTER TABLE {table} ADD {rule.Constraint}", cancel);
             }
+        }
+    }
+
+    /// <summary>Only its own indexes count here. Whatever else somebody has made in the database stays.</summary>
+    private async Task FitIndexesAsync(CancellationToken cancel)
+    {
+        var there = new HashSet<string>();
+        await using (var command = new NpgsqlCommand(
+            $"SELECT relname FROM pg_class WHERE relnamespace = '{sql.Schema}'::regnamespace AND relkind = 'i' AND relname ~ '^{OrderIndex.Begin}[0-9a-f]{{{OrderIndex.Digits}}}$'", connection))
+        {
+            await using var reader = await command.ExecuteReaderAsync(cancel);
+            while (await reader.ReadAsync(cancel))
+            {
+                there.Add(reader.GetString(0));
+            }
+        }
+
+        var wanted = orders.Indexes().ToList();
+        foreach (var name in there.Except(wanted.Select(index => index.Name)))
+        {
+            await RunAsync($"DROP INDEX {sql.Schema}.\"{name}\"", cancel);
+        }
+
+        foreach (var index in wanted.Where(index => !there.Contains(index.Name)))
+        {
+            await RunAsync($"CREATE INDEX \"{index.Name}\" ON {index.What}", cancel);
         }
     }
 

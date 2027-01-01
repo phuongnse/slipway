@@ -10,7 +10,14 @@ import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
 /** Before the server has said how a site looks, and for somebody who has none. */
-const plain = { label: 'Slipway', language: navigator.language.split('-')[0], color: null, pages: [], recordPages: [] }
+const plain = {
+  label: 'Slipway',
+  language: navigator.language.split('-')[0],
+  timeZone: 'UTC',
+  color: null,
+  pages: [],
+  recordPages: [],
+}
 
 /** One site as the server says that this person sees it, with one of its pages open. */
 export function Site({
@@ -49,6 +56,7 @@ export function Site({
             part={open.content[0]!}
             application={application}
             site={label}
+            timeZone={value.timeZone}
             address={`${address}/${open.name}`}
             list={`${address}/${at?.name}`}
             id={record === 'new' ? undefined : record}

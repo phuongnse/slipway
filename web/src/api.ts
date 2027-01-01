@@ -6,6 +6,7 @@ import type {
   RecordVersion,
   Refusal,
   Refused,
+  ShownHistory,
   ShownRecord,
   SiteView,
 } from './server'
@@ -64,6 +65,8 @@ export function recordsOf(application: string, entity: string) {
     list: ({ sort, descending }: Order, page: number) =>
       ask<Listed>('GET', `${address}?${new URLSearchParams({ sort, descending: `${descending}`, page: `${page}` })}`),
     search: (search: string) => ask<FoundRecord[]>('GET', `${address}/choices?${new URLSearchParams({ search })}`),
+    history: (id: string, page: number) =>
+      ask<ShownHistory>('GET', `${address}/${id}/history?${new URLSearchParams({ page: `${page}` })}`),
     find: (id: string) => ask<ShownRecord>('GET', `${address}/${id}`),
     create: (entered: Entered) => ask<RecordVersion>('POST', address, entered),
     update: ({ id, version }: RecordVersion, entered: Entered) =>

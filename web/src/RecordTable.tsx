@@ -18,11 +18,11 @@ export function RecordTable({
   /** The address of the site, below which is the page that the table opens. */
   site: string
 }) {
-  const { entity, label, fields, opens, mayCreate, mayUpdate } = table
+  const { entity, label, fields, sortedBy, opens, mayCreate, mayUpdate } = table
   const words = useWords()
   const { message } = App.useApp()
   const records = useMemo(() => recordsOf(application, entity), [application, entity])
-  const [order, setOrder] = useState<Order>({ sort: fields[0]!.name, descending: false })
+  const [order, setOrder] = useState<Order>({ sort: sortedBy[0]!, descending: false })
   const [page, setPage] = useState(0)
   const { value, problem, loading, again } = useLoaded(
     useCallback(() => records.list(order, page), [records, order, page]),
@@ -61,7 +61,7 @@ export function RecordTable({
               ) : (
                 shown(field, record)
               ),
-            sorter: true,
+            sorter: sortedBy.includes(field.name),
             sortOrder: order.sort === field.name ? (order.descending ? 'descend' : 'ascend') : null,
             // The first one again after the last, so that a click always sorts.
             sortDirections: ['ascend', 'descend', 'ascend'],

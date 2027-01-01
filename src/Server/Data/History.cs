@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Npgsql;
+using Slipway.Model;
 
 namespace Slipway.Server.Data;
 
@@ -43,10 +45,94 @@ internal static class History
                 new() { Value = JsonSerializer.Serialize(changes, _json) },
             },
         };
+
+    /// <param name="application">Whose record it is, by its name.</param>
+    /// <param name="page">Which page, from 0.</param>
+    /// <returns>What happened to a record, the newest first, and how many entries there are on all pages. What the entity does not have any more is left out.</returns>
+    public static async Task<(List<HistoryEntry> Entries, long Total)> ReadAsync(
+        NpgsqlConnection connection, string application, string name, Entity entity, Guid record, int page, int pageSize, CancellationToken cancel)
+    {
+        // By its key it finds them without looking at those of others. The rest only makes sure whose they are.
+        const string Whose = "WHERE record = $1 AND application = $2 AND entity = $3";
+        await using var count = Command($"SELECT count(*) FROM slipway.history {Whose}");
+        var total = (long)(await count.ExecuteScalarAsync(cancel))!;
+        await using var command = Command(
+            $"""
+            SELECT version, person.name, at, changes FROM slipway.history JOIN slipway.person ON person.id = history.person {Whose}
+            ORDER BY version DESC LIMIT {pageSize} OFFSET {(long)page * pageSize}
+            """);
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var entries = new List<HistoryEntry>();
+        while (await reader.ReadAsync(cancel))
+        {
+            var changes = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(reader.GetString(3), _json)!;
+            entries.Add(Only(entity, Fits, new HistoryEntry(
+                reader.GetInt64(0),
+                reader.GetString(1),
+                await reader.GetFieldValueAsync<DateTimeOffset>(2, cancel),
+                reader.GetInt64(0) == 1,
+                Of<Change>(changes, entity.Fields.Select(field => field.Name), JsonValueKind.Object),
+                Of<List<RowChange>>(changes, entity.Rows.Select(kind => kind.Name), JsonValueKind.Array)
+                    .ToDictionary(kind => kind.Key, kind => (IReadOnlyList<RowChange>)kind.Value))));
+        }
+
+        return (entries, total);
+
+        NpgsqlCommand Command(string sql) =>
+            new(sql, connection) { Parameters = { new() { Value = record }, new() { Value = application }, new() { Value = name } } };
+    }
+
+    /// <summary>The changes with one of these names. Fields and rows are told apart by their form, since a name can have been that of the other.</summary>
+    private static Dictionary<string, T> Of<T>(Dictionary<string, JsonElement> changes, IEnumerable<string> names, JsonValueKind form) => names
+        .Where(name => changes.TryGetValue(name, out var change) && change.ValueKind == form)
+        .ToDictionary(name => name, name => changes[name].Deserialize<T>(_json)!);
+
+    /// <returns>An entry with only those values of fields that can be told.</returns>
+    public static HistoryEntry Only(Entity entity, Func<Field, string?, bool> told, HistoryEntry entry)
+    {
+        return entry with
+        {
+            Fields = Of(entity.Fields, entry.Fields),
+            Rows = entry.Rows.ToDictionary(kind => kind.Key, kind =>
+            {
+                var fields = entity.Rows.Single(rows => rows.Name == kind.Key).Fields;
+                return (IReadOnlyList<RowChange>)[.. kind.Value.Select(row => row with
+                {
+                    Changes = Of(fields, row.Changes),
+                    Unchanged = fields.Where(field => row.Unchanged?.TryGetValue(field.Name, out var value) == true && told(field, value))
+                        .ToDictionary(field => field.Name, field => row.Unchanged![field.Name]),
+                })];
+            }),
+        };
+
+        Dictionary<string, Change> Of(IReadOnlyList<Field> fields, IReadOnlyDictionary<string, Change> changes) => fields
+            .Where(field => changes.TryGetValue(field.Name, out var change) && told(field, change.Old) && told(field, change.New))
+            .ToDictionary(field => field.Name, field => changes[field.Name]);
+    }
+
+    /// <summary>Whether a field can have had this value. Otherwise it is that of another one, which had its name before.</summary>
+    private static bool Fits(Field field, string? value) => value is null || field.Type switch
+    {
+        FieldType.Integer => long.TryParse(value, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out _),
+        FieldType.Reference => Guid.TryParse(value, out _),
+        _ => true,
+    };
 }
 
+/// <summary>One change of a record. Each has the version that the record got by it.</summary>
+/// <param name="Person">What people call who made it, as they are called now.</param>
+/// <param name="Added">Whether it added the record.</param>
+/// <param name="Fields">Each field that got another value.</param>
+/// <param name="Rows">Of each kind, the rows that are not as they were.</param>
+public sealed record HistoryEntry(
+    long Version, string Person, DateTimeOffset At, bool Added, IReadOnlyDictionary<string, Change> Fields, IReadOnlyDictionary<string, IReadOnlyList<RowChange>> Rows);
+
+/// <param name="References">What people see now of each record that a value refers to, by its id.</param>
+/// <param name="Total">How many entries there are on all pages.</param>
+public sealed record HistoryPage(IReadOnlyList<HistoryEntry> Entries, IReadOnlyDictionary<string, string> References, long Total);
+
 /// <summary>The value of a field before and after a change, or null where it had none.</summary>
-internal sealed record Change(string? Old, string? New)
+public sealed record Change(string? Old, string? New)
 {
     /// <summary>What makes one set of values the other. A value that is as it was is no change.</summary>
     public static Dictionary<string, Change> Between(IReadOnlyDictionary<string, string?>? old, IReadOnlyDictionary<string, string?>? now) => (now ?? old ?? new Dictionary<string, string?>()).Keys
@@ -55,9 +141,17 @@ internal sealed record Change(string? Old, string? New)
 }
 
 /// <param name="Changes">Each field of the row that has another value now. One that was removed has none now.</param>
-internal sealed record RowChange(Guid Row, RowWas Was, IReadOnlyDictionary<string, Change> Changes);
+/// <param name="Unchanged">
+/// The other values of a row that was changed, by which people know it. Null where nothing has kept them, as in entries
+/// that are older than this.
+/// </param>
+public sealed record RowChange(
+    Guid Row,
+    RowWas Was,
+    IReadOnlyDictionary<string, Change> Changes,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyDictionary<string, string>? Unchanged = null);
 
-internal enum RowWas
+public enum RowWas
 {
     Added,
     Changed,

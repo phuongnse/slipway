@@ -1,7 +1,7 @@
 import { Alert, Flex, Form, type FormInstance } from 'antd'
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { failed, type Failed, type Records } from './api'
-import { FieldInput, seen, type Path, type Shared } from './FieldInput'
+import { FieldInput, seen, SharedContext, type Path, type Shared } from './FieldInput'
 import { emptyRow, pathOf, RowsInput, type RowEntry } from './RowsInput'
 import type { FieldProblem, FieldView, ListedRecord, PartView, ShownRecord, ShownRow } from './server'
 import { useWords } from './words'
@@ -94,13 +94,16 @@ export function RecordForm({
   const [notes, setNotes] = useState<Note[]>([])
   useEffect(() => form.setFields(notes as Parameters<typeof form.setFields>[0]), [form, notes])
 
-  const shared: Shared = {
-    application,
-    texts,
-    chosen: ({ id, text }) => setTexts((before) => ({ ...before, [id]: text })),
-    changed: (path) =>
-      form.setFields([{ name: path, errors: [], warnings: [] }] as unknown as Parameters<typeof form.setFields>[0]),
-  }
+  const shared = useMemo(
+    (): Shared => ({
+      application,
+      texts,
+      chosen: ({ id, text }) => setTexts((before) => ({ ...before, [id]: text })),
+      changed: (path) =>
+        form.setFields([{ name: path, errors: [], warnings: [] }] as unknown as Parameters<typeof form.setFields>[0]),
+    }),
+    [application, texts, form],
+  )
 
   const store = async ({ values, rows }: Entry) => {
     const sent = part.rows.length > 0 ? rows : undefined
@@ -252,12 +255,14 @@ export function RecordForm({
         onValuesChange={changed}
         onFinish={() => void save()}
       >
-        {fields.map((field) => (
-          <FieldInput key={field.name} field={field} path={['values', field.name]} shared={shared} />
-        ))}
-        {part.rows.map((kind) => (
-          <RowsInput key={kind.name} kind={kind} shared={shared} />
-        ))}
+        <SharedContext value={shared}>
+          {fields.map((field) => (
+            <FieldInput key={field.name} field={field} path={['values', field.name]} />
+          ))}
+          {part.rows.map((kind) => (
+            <RowsInput key={kind.name} kind={kind} />
+          ))}
+        </SharedContext>
       </Form>
     </Flex>
   )
