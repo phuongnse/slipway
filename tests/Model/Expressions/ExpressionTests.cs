@@ -197,7 +197,7 @@ public sealed class ExpressionTests
     [InlineData("validFrom", "2027-01-01")]
     // The first day counts: 90 days from the first of January are over with the last of March.
     [InlineData("addDays(today(), programme.days - 1)", "2027-03-31")]
-    [InlineData("addDays(addDays(validFrom, 365), -36500)", "1928-01-26")]
+    [InlineData("addDays(addDays(validFrom, 365), -36135)", "1929-01-25")]
     public void A_date_is_a_day_or_so_many_days_from_one(string text, string expected) =>
         Assert.Equal(DateOnly.Parse(expected, System.Globalization.CultureInfo.InvariantCulture), Expression.Value(text, _names, Field("validTo")).ValueOf(_now));
 
@@ -245,6 +245,8 @@ public sealed class ExpressionTests
     [InlineData("validTo", "addDays(validTo, 7)", ProblemCode.Value)]
     [InlineData("validTo", "addDays(today(), days)", ProblemCode.Value)] // They can be empty.
     [InlineData("validTo", "addDays(today(), 36501)", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(addDays(today(), 36000), 501)", ProblemCode.Value)]
+    [InlineData("validTo", "addDays(addDays(today(), -36000), 501)", ProblemCode.Value)]
     [InlineData("validTo", "today(1)", ProblemCode.Value)]
     public void A_value_that_might_not_fit_its_field_is_refused(string to, string text, ProblemCode code) =>
         Assert.Equal(code, Refused(() => Expression.Value(text, _names, Field(to))).Code);
@@ -317,6 +319,20 @@ public sealed class ExpressionTests
         Assert.NotEqual(0, answered);
         Assert.NotEqual(0, given);
     }
+
+    [Theory]
+    [InlineData("status == 'submitted' and assessedBy != currentUser() and days == 7", 3)]
+    [InlineData("status == 'submitted' or assessedBy != currentUser()", 1)]
+    [InlineData("not (status == 'submitted' and days == 7)", 1)]
+    public void A_condition_has_as_parts_all_that_has_to_be_true(string text, int parts) =>
+        Assert.Equal(parts, Expression.Condition(text, _fields).Parts.Count);
+
+    [Theory]
+    [InlineData("assessedBy != currentUser()", true)]
+    [InlineData("not (days == 7 or currentUser() == assessedBy)", true)]
+    [InlineData("assessedBy != null and days == 7", false)]
+    public void A_condition_says_whether_it_asks_about_the_person(string text, bool expected) =>
+        Assert.Equal(expected, Expression.Condition(text, _fields).NamesPerson);
 
     private static string Times(string text, int times) => string.Concat(Enumerable.Repeat(text, times));
 

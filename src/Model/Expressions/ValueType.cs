@@ -37,6 +37,9 @@ internal sealed record ValueType(ValueKind Kind)
 
     public long Largest { get; init; } = Most;
 
+    /// <summary>How many days were counted at most, on or back, from a date that the expression names.</summary>
+    public long Counted { get; init; }
+
     public IReadOnlyList<string> Choices { get; init; } = [];
 
     /// <summary>The entity of the record that a reference is to.</summary>

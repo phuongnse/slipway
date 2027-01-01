@@ -19,9 +19,9 @@ internal sealed record SiteView(string Label, string Language, string TimeZone, 
 
         PageView[] Of(IEnumerable<string> pages) =>
         [
-            .. pages.Select(name => new PageView(name, application.Pages[name].Label[language], [.. application.Pages[name].Content
-                .Where(part => application.May(roles, RecordAction.Read, part.Of))
-                .Select(part => PartView.Of(application, part, roles, language))]))
+            .. pages.Select(name => new PageView(name, application.Pages[name].Label[language], [.. application.Pages[name].Content.Index()
+                .Where(part => application.May(roles, RecordAction.Read, part.Item.Of))
+                .Select(part => PartView.Of(application, part.Item, ListName.Of(name, part.Index, part.Item), roles, language))]))
                 .Where(page => page.Content.Count > 0),
         ];
     }
@@ -39,16 +39,19 @@ internal enum Show
 }
 
 /// <param name="Entity">Whose records it shows.</param>
+/// <param name="List">What the browser asks by for the records of a table that shows only some, or null when it shows all.</param>
 /// <param name="SortedBy">The fields by which a table can be sorted. It opens in the order of the first.</param>
 /// <param name="Fields">All that a record has.</param>
 /// <param name="Columns">The names of the fields that a table shows, in their order. None for a record.</param>
 /// <param name="Rows">The kinds of rows that a record has. A table does not show them.</param>
 /// <param name="Opens">The page on which records of the table are shown, added and changed, or null when the table does that itself.</param>
+/// <param name="MayCreate">Whether the person may add records there. A new one could be none of those that a table with only some shows.</param>
 /// <param name="MayUpdate">Whether the person may update records there at all. Each record says whether it can be updated now.</param>
 /// <param name="Workflows">Those that the person may run there at all, in the order of their buttons. Each record says which of them it is ready for.</param>
 internal sealed record PartView(
     Show Show,
     string Entity,
+    string? List,
     string Label,
     IReadOnlyList<string> SortedBy,
     IReadOnlyList<FieldView> Fields,
@@ -59,7 +62,7 @@ internal sealed record PartView(
     bool MayUpdate,
     IReadOnlyList<WorkflowView> Workflows)
 {
-    public static PartView Of(Application application, Part part, IReadOnlyList<string> roles, string language)
+    public static PartView Of(Application application, Part part, string? list, IReadOnlyList<string> roles, string language)
     {
         var entity = application.Entities[part.Of];
         var table = part as Table;
@@ -67,13 +70,14 @@ internal sealed record PartView(
         return new PartView(
             table is null ? Show.Record : Show.Table,
             part.Of,
+            list,
             entity.Label[language],
             entity.SortedBy,
             [.. entity.Fields.Select(field => FieldView.Of(field, language))],
             table?.Fields ?? [],
             [.. entity.Rows.Select(rows => new RowsView(rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language))], rows.Required, Records.MostRows))],
             table?.Opens,
-            May(RecordAction.Create),
+            list is null && May(RecordAction.Create),
             May(RecordAction.Update),
             [.. ((part as SingleRecord)?.Workflows ?? []).Where(name => application.MayRun(roles, name)).Select(name => WorkflowView.Of(name, application.Workflows[name], entity, language))]);
 

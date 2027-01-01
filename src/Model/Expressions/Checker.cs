@@ -9,7 +9,7 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null)
     public const string Today = "today";
     public const string AddDays = "addDays";
 
-    /// <summary>How many days can be added to a date at most, or taken from it. That is a hundred years.</summary>
+    /// <summary>How many days an expression can count on or back from a date at most. That is a hundred years.</summary>
     public const int MostDays = 36_500;
 
     /// <exception cref="ExpressionException">Something in it cannot be right.</exception>
@@ -23,8 +23,8 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null)
         ThroughNode through => TypeOf(through),
         CallNode call => TypeOf(call),
         NotNode not => Condition(not.Operand),
-        PairNode { Operator: Operator.And or Operator.Or } pair => Condition(pair.Left, pair.Right),
-        PairNode { Operator: Operator.Plus or Operator.Minus } sum => TypeOfSum(sum),
+        PairNode { Joining: Joining.And or Joining.Or } pair => Condition(pair.Left, pair.Right),
+        PairNode { Joining: Joining.Plus or Joining.Minus } sum => TypeOfSum(sum),
         PairNode pair => TypeOfComparison(pair),
         _ => throw new InvalidOperationException($"Nothing says what {node} is."),
     };
@@ -117,11 +117,12 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null)
             case AddDays:
                 ForValues(call.At, $"{AddDays}()");
                 MustBeGiven(2);
-                MustBe(ValueKind.Date, call.Given[0]);
+                var counted = MustBe(ValueKind.Date, call.Given[0]).Counted;
                 var days = MustBe(ValueKind.Whole, call.Given[1]);
-                return days.Least >= -MostDays && days.Largest <= MostDays
-                    ? new ValueType(ValueKind.Date)
-                    : throw new ExpressionException(call.Given[1].At, $"At most {MostDays} days can be added to a date, and this can be more.");
+                counted += Math.Max(Math.Abs(days.Least), Math.Abs(days.Largest));
+                return counted <= MostDays
+                    ? new ValueType(ValueKind.Date) { Counted = counted }
+                    : throw new ExpressionException(call.Given[1].At, $"At most {MostDays} days can be counted from a date, all together, and this can be more.");
             default:
                 throw new ExpressionException(call.At, $"There is no function \"{call.Name}\". Those that there are: {CurrentUser}(), {CurrentRecord}(), {Today}() and {AddDays}(date, days).", ProblemCode.Unknown);
         }
@@ -138,7 +139,7 @@ internal sealed class Checker(IReadOnlyList<Field> fields, Names? names = null)
     private ValueType TypeOfSum(PairNode sum)
     {
         var (left, right) = (MustBe(ValueKind.Whole, sum.Left), MustBe(ValueKind.Whole, sum.Right));
-        var (least, largest) = sum.Operator == Operator.Plus
+        var (least, largest) = sum.Joining == Joining.Plus
             ? ((Int128)left.Least + right.Least, (Int128)left.Largest + right.Largest)
             : ((Int128)left.Least - right.Largest, (Int128)left.Largest - right.Least);
         return least >= -ValueType.Most && largest <= ValueType.Most

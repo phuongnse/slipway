@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Each of them finds in the menu what waits for them. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -30,9 +30,9 @@ dotnet run --project src/Server -- give programme-keeper programme-keeper
 
 The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with their roles.
 
-The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: choose a company, a programme and the products by typing a part of their names. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
+The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: choose a company, a programme and the products by typing a part of their names. The first list in the menu has what waits to be assessed. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
 
-Who proposed a permit cannot issue it. To be the second officer, give `programme-keeper` the role `officer` too, and sign in with that account: on the page of the proposed application you can issue the permit, or send the application back with a reason.
+Who proposed a permit cannot issue it. To be the second officer, give `programme-keeper` the role `officer` too, and sign in with that account: the second list has the application, and on its page you can issue the permit, or send the application back with a reason.
 
 The page speaks Vietnamese or English, as your browser asks.
 

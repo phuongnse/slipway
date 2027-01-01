@@ -1,0 +1,12 @@
+{
+  "label": { "vi": "Chờ quyết định", "en": "Waiting for a decision" },
+  "content": [
+    {
+      "show": "table",
+      "of": "application",
+      "only": "status == 'proposed' and assessedBy != currentUser()",
+      "opens": "application",
+      "fields": ["number", "company", "programme", "assessedBy"]
+    }
+  ]
+}

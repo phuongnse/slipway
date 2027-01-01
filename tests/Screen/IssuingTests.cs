@@ -66,6 +66,45 @@ public sealed class IssuingTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task What_waits_for_somebody_is_in_a_list_until_its_step_is_done()
+    {
+        await using var keeper = await OpenPage.WithRoleAsync(_slipway, "programme-keeper");
+        await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
+        await ShowsAsync(keeper, "To propose", "P1");
+        await ShowsAsync(keeper, "To decide");
+        // A new one is added among all.
+        await Expect(keeper.Button("Add")).ToBeHiddenAsync();
+        await ShowsAsync(keeper, "Papers", "P1");
+        await Expect(keeper.Page.GetByRole(AriaRole.Link, new() { Name = "Add", Exact = true })).ToBeVisibleAsync();
+
+        await ShowsAsync(keeper, "To propose", "P1");
+        await keeper.Page.GetByRole(AriaRole.Link, new() { Name = "P1", Exact = true }).ClickAsync();
+        await RunAsync(keeper, "Propose");
+        // It is in none of the lists for long, so it counts as one of all.
+        await Expect(keeper.Page.GetByRole(AriaRole.Menuitem).And(keeper.Page.Locator(".ant-menu-item-selected"))).ToHaveTextAsync("Papers");
+        await ShowsAsync(keeper, "To propose");
+        await ShowsAsync(keeper, "To decide");
+
+        await ShowsAsync(officer, "To decide", "P1");
+        await officer.Page.GetByRole(AriaRole.Link, new() { Name = "P1", Exact = true }).ClickAsync();
+        await RunAsync(officer, "Issue");
+        await ShowsAsync(officer, "To decide");
+        await ShowsAsync(officer, "Papers", "P1");
+        keeper.HasNoComplaints();
+        officer.HasNoComplaints();
+    }
+
+    /// <summary>Goes to a list by the menu, and looks at which papers it has.</summary>
+    private static async Task ShowsAsync(OpenPage page, string list, params string[] codes)
+    {
+        await page.Page.GotoAsync("/permits/office");
+        await page.Page.GetByRole(AriaRole.Link, new() { Name = list, Exact = true }).ClickAsync();
+        await Expect(page.Page.GetByRole(AriaRole.Heading, new() { Name = list, Exact = true })).ToBeVisibleAsync();
+        await Expect(page.Page.Locator(codes.Length == 0 ? ".ant-empty" : "tbody tr[data-row-key]").First).ToBeVisibleAsync();
+        await Expect(page.Page.Locator("tbody tr[data-row-key] td:first-child")).ToHaveTextAsync(codes);
+    }
+
+    [Fact]
     public async Task Whoever_changes_what_somebody_else_has_decided_on_is_told_that_it_is_too_late()
     {
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");

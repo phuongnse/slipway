@@ -570,7 +570,13 @@ public static partial class ApplicationFolder
 
             var all = _sound.GetValueOrDefault(of)?.Fields;
             var fields = part.Optional("fields", fields => fields.Set(field => FieldOf(field, all)), [.. (all ?? []).Select(field => field.Name)]);
-            return new Table(of, actions, opens, fields);
+            var only = part.Optional("only", only => Condition(only, all), null);
+            if (only is not null && actions.Contains(RecordAction.Create))
+            {
+                place.Say(ProblemCode.Value, "A new record could be none of those that this table shows. Let people create them in one without \"only\".");
+            }
+
+            return new Table(of, actions, opens, fields, only);
         });
 
         private Workflow Workflow(JsonPlace file) => file.Object(workflow =>
@@ -585,7 +591,8 @@ public static partial class ApplicationFolder
                 one.Required("field", field => Asked(field, fields, given), ""),
                 one.Optional("required", required => required.YesOrNo(), false)))), []);
             var writes = workflow.Optional("writes", writes => writes.Map((name, value) => Written(name, value, fields, record, given)), new Dictionary<string, Expression?>());
-            var creates = workflow.Optional("creates", creates => creates.List(one => Creation(one, record, from)), []);
+            var once = new HashSet<(string, string)>();
+            var creates = workflow.Optional("creates", creates => creates.List(one => Creation(one, record, from, once)), []);
             if (asks.Count == 0 && writes.Count == 0 && creates.Count == 0)
             {
                 file.Say(ProblemCode.Missing, "This workflow does nothing. Say what it \"asks\" for, what it \"writes\" and what it \"creates\", or some of these.");
@@ -599,12 +606,18 @@ public static partial class ApplicationFolder
 
         /// <param name="record">The entity of the record that the workflow runs on.</param>
         /// <param name="from">The same, or null when nothing is known of it.</param>
-        private Creation Creation(JsonPlace place, string record, Entity? from) => place.Object(creation =>
+        /// <param name="once">The unique fields, each with its entity, in which the workflow has written the record already.</param>
+        private Creation Creation(JsonPlace place, string record, Entity? from, HashSet<(string Entity, string Field)> once) => place.Object(creation =>
         {
             var entity = creation.Required("entity", EntityOf, "");
             var made = _sound.GetValueOrDefault(entity);
             var values = creation.Required("values", values => Given(values, made?.Fields, from?.Fields, record, value =>
                 value.IsCurrentRecord ? null : "Another record could have the same. Only currentRecord() is another one each time."), new Dictionary<string, Expression?>());
+            foreach (var field in (made?.Fields ?? []).Where(field => field.Unique && values.GetValueOrDefault(field.Name)?.IsCurrentRecord == true && !once.Add((entity, field.Name))))
+            {
+                place.Say(ProblemCode.Twice, $"This workflow creates a record of \"{entity}\" with the same \"{field.Name}\" already, which is unique.");
+            }
+
             var rows = creation.Optional("rows", rows => rows.Map((name, kind) => RowsFrom(name, kind, made, record, from)), new Dictionary<string, RowsFrom>());
             foreach (var kind in (made?.Rows ?? []).Where(kind => kind.Required && !rows.ContainsKey(kind.Name)))
             {

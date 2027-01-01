@@ -39,8 +39,11 @@ export function Site({
   const { label, pages } = value
   const address = `/${application}/${site}`
   const open = page === undefined ? pages[0] : (record ? value.recordPages : pages).find(({ name }) => name === page)
-  // Where somebody is in the menu, which has no page of a single record: at the table that opens it.
-  const at = record ? pages.find(({ content }) => content.some(({ opens }) => opens === page)) : open
+  // Where somebody is in the menu, which has no page of a single record: at the table that opens it. One with all
+  // records comes before those with only some, which the record can leave at any time.
+  const from = (all: boolean) =>
+    pages.find(({ content }) => content.some(({ opens, list }) => opens === page && !(all && list)))
+  const at = record ? (from(true) ?? from(false)) : open
   useEffect(() => {
     document.title = open ? `${open.label} · ${label}` : label
   }, [open, label])
@@ -153,8 +156,8 @@ const Content = ({ page, application, site }: { page: PageView; application: str
   <>
     <Typography.Title>{page.label}</Typography.Title>
     <Flex vertical gap="large">
-      {page.content.map((table) => (
-        <RecordTable key={table.entity} table={table} application={application} site={site} />
+      {page.content.map((table, index) => (
+        <RecordTable key={`${page.name}/${index}`} table={table} application={application} site={site} />
       ))}
     </Flex>
   </>

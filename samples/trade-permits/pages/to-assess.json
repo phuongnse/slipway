@@ -1,0 +1,12 @@
+{
+  "label": { "vi": "Chờ xem xét", "en": "Waiting to be assessed" },
+  "content": [
+    {
+      "show": "table",
+      "of": "application",
+      "only": "status == 'submitted'",
+      "opens": "application",
+      "fields": ["number", "company", "programme"]
+    }
+  ]
+}

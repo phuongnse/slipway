@@ -58,12 +58,15 @@ async function ask<T>(method: string, address: string, body?: object): Promise<T
 
 export const loadSite = (application: string, site: string) => ask<SiteView>('GET', `/api/${application}/sites/${site}`)
 
-/** The records of one entity. */
-export function recordsOf(application: string, entity: string) {
+/** The records of one entity. With the name of a list, only those of that list are listed. */
+export function recordsOf(application: string, entity: string, list?: string | null) {
   const address = `/api/${application}/records/${entity}`
   return {
     list: ({ sort, descending }: Order, page: number) =>
-      ask<Listed>('GET', `${address}?${new URLSearchParams({ sort, descending: `${descending}`, page: `${page}` })}`),
+      ask<Listed>(
+        'GET',
+        `${address}?${new URLSearchParams({ ...(list && { list }), sort, descending: `${descending}`, page: `${page}` })}`,
+      ),
     search: (search: string) => ask<FoundRecord[]>('GET', `${address}/choices?${new URLSearchParams({ search })}`),
     history: (id: string, page: number) =>
       ask<ShownHistory>('GET', `${address}/${id}/history?${new URLSearchParams({ page: `${page}` })}`),

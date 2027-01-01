@@ -7,7 +7,7 @@ import { alignOf, shown } from './shown'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
-/** The records of one entity, a page at a time and in the order that the person chose, and what they may do with them. */
+/** The records of one entity or some of them, a page at a time and in the order that the person chose, and what they may do with them. */
 export function RecordTable({
   table,
   application,
@@ -18,10 +18,10 @@ export function RecordTable({
   /** The address of the site, below which is the page that the table opens. */
   site: string
 }) {
-  const { entity, label, fields, columns, sortedBy, opens, mayCreate, mayUpdate } = table
+  const { entity, list, label, fields, columns, sortedBy, opens, mayCreate, mayUpdate } = table
   const words = useWords()
   const { message } = App.useApp()
-  const records = useMemo(() => recordsOf(application, entity), [application, entity])
+  const records = useMemo(() => recordsOf(application, entity, list), [application, entity, list])
   const [order, setOrder] = useState<Order>({ sort: sortedBy[0]!, descending: false })
   const [page, setPage] = useState(0)
   const { value, problem, loading, again } = useLoaded(
