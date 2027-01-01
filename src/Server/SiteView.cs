@@ -106,11 +106,11 @@ internal sealed record WorkflowView(string Name, string Label, IReadOnlyList<Fie
 /// <param name="Required">Whether a record needs at least one.</param>
 /// <param name="Most">How many a record can have.</param>
 /// <param name="Added">Whether the form for a new record asks for them.</param>
-/// <param name="Changed">Whether the form that changes a record asks for them.</param>
+/// <param name="Changed">Whether the form that changes a record asks for them, where the record has come with them.</param>
 internal sealed record RowsView(string Name, string Label, IReadOnlyList<FieldView> Fields, bool Required, int Most, bool Added, bool Changed);
 
 /// <param name="Added">Whether the form for a new record asks for it.</param>
-/// <param name="Changed">Whether the form that changes a record asks for it, or that of a workflow.</param>
+/// <param name="Changed">Whether the form that changes a record asks for it, or that of a workflow, where the record has come with it.</param>
 /// <param name="Multiline">Whether it is a text that can have more than one line.</param>
 /// <param name="Min">The smallest whole number that it can be, or null when it is none.</param>
 /// <param name="Max">The largest.</param>

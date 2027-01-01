@@ -31,6 +31,53 @@ public sealed class PartialRightsTests
     }
 
     /// <summary>
+    /// A reviser may change every paper, and sees of P2, which is of another company, only the code. P1 is of theirs, until
+    /// somebody else gives it to that company too.
+    /// </summary>
+    [Fact]
+    public async Task A_form_leaves_what_is_hidden_of_a_record_as_it_is()
+    {
+        await using var slipway = await Agents.StartAsync();
+        (await slipway.SignedInAsync("programme-keeper", "reviser")).Dispose();
+        await using var reviser = await OpenPage.SignInAsync(slipway, "programme-keeper");
+        var code = reviser.Page.GetByLabel("Code");
+        var company = reviser.Page.GetByRole(AriaRole.Combobox, new() { Name = "Company", Exact = true });
+        var lines = reviser.Page.GetByRole(AriaRole.Table, new() { Name = "Lines" });
+        async Task<string> ChangeAsync(string paper)
+        {
+            var id = await Agents.IdAsync(slipway, "paper", "code", paper);
+            await reviser.Page.GotoAsync($"/permits/office/paper/{id}/change");
+            return id;
+        }
+
+        await ChangeAsync("P2");
+        await code.FillAsync("P3");
+        await Expect(company).ToHaveCountAsync(0);
+        await Expect(lines).ToHaveCountAsync(0);
+        await Expect(reviser.Button("Add row")).ToHaveCountAsync(0);
+        await reviser.Button("Save").ClickAsync();
+        await Expect(reviser.Page.GetByRole(AriaRole.Heading, new() { Name = "P3" })).ToBeVisibleAsync();
+
+        var own = await ChangeAsync("P1");
+        await Expect(lines).ToBeVisibleAsync();
+        await slipway.RunSqlAsync(
+            $"""UPDATE "app-permits".paper SET _version = _version + 1, company = (SELECT _id FROM "app-permits".company WHERE code = '{Agents.Other}') WHERE _id = '{own}'""");
+        await code.FillAsync("P4");
+        await reviser.Button("Save").ClickAsync();
+        await Expect(company).ToHaveCountAsync(0);
+        await Expect(lines).ToHaveCountAsync(0);
+        await code.FillAsync("P4");
+        await reviser.Button("Save").ClickAsync();
+        await Expect(reviser.Page.GetByRole(AriaRole.Heading, new() { Name = "P4" })).ToBeVisibleAsync();
+
+        Assert.Equal([$"P3 {Agents.Other} 2", $"P4 {Agents.Other} 2"], await slipway.ReadSqlAsync(
+            """
+            SELECT paper.code || ' ' || company.code || ' ' || (SELECT count(*) FROM "app-permits"."paper.lines" WHERE _record = paper._id)
+              FROM "app-permits".paper JOIN "app-permits".company ON company._id = paper.company ORDER BY paper.code
+            """));
+    }
+
+    /// <summary>
     /// A clerk reads more than they can enter: a note only when they change a paper, its company only when they add it, and
     /// extras never. The lines they can change only of P1.
     /// </summary>

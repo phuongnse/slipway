@@ -296,7 +296,8 @@ public sealed class Records
         var kinds = all.Rows.Where(kind => right.IsEverAbout(kind.Name) && entered.Rows.ContainsKey(kind.Name)).ToList();
 
         // Before anything is said about the values, which could tell something of a record that they may not see.
-        await MustBeAllowedAsync(person, right, entity, seen.Id, [.. fields.Select(field => field.Name), .. kinds.Select(kind => kind.Name)], cancel);
+        string[] replaced = [.. kinds.Select(kind => kind.Name)];
+        await MustBeAllowedAsync(person, right, entity, seen.Id, [.. fields.Select(field => field.Name), .. replaced], replaced, cancel);
         var (values, rows) = await CheckedAsync(person, entity, seen.Id, fields, kinds, entered, cancel);
         return await ChangeAsync(person, right, entity, seen, values, rows, null, cancel);
     }
@@ -315,7 +316,7 @@ public sealed class Records
             throw new RefusedRecordException(Refusal.NotAllowed, []);
         }
 
-        await MustBeAllowedAsync(person, right, entity, seen.Id, [], cancel);
+        await MustBeAllowedAsync(person, right, entity, seen.Id, [], [], cancel);
 
         var asked = workflow.Asks.Select(ask => all.Fields.Single(field => field.Name == ask.Field) is var field && ask.Required ? field with { Required = true } : field).ToList();
         var (values, _) = await CheckedAsync(person, entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
@@ -355,8 +356,10 @@ public sealed class Records
         {
             await GoToRecordAsync(reader, cancel);
             var answers = reader.FieldCount - questions.Columns.Count;
-            isKnown = !reading.Read(reader, answers).IsNone;
+            var read = reading.Read(reader, answers);
+            isKnown = !read.IsNone;
             MustBeAllowed(allowing.Read(reader, answers), isKnown, workflow is null ? [.. values.Keys, .. rows.Keys] : []);
+            MustBeSeen(read, rows.Keys);
             if (reader.GetInt64(1) != seen.Version)
             {
                 throw new RefusedRecordException(Refusal.Changed, []);
@@ -614,15 +617,29 @@ public sealed class Records
         return [.. asked.Select(right => right.Read(reader, 1))];
     }
 
-    /// <summary>Makes sure that a right is for a record as it is now.</summary>
+    /// <summary>Makes sure that a right is for a record as it is now, and that the person sees the rows that they replace.</summary>
     /// <param name="names">The fields and kinds of rows that it has to be about.</param>
-    /// <exception cref="RefusedRecordException">It is not, or the record is gone.</exception>
-    private async Task MustBeAllowedAsync(Person person, Right right, string entity, Guid id, IReadOnlyList<string> names, CancellationToken cancel)
+    /// <param name="replaced">The kinds of rows of which all are to be replaced.</param>
+    /// <exception cref="RefusedRecordException">It is not, they do not, or the record is gone.</exception>
+    private async Task MustBeAllowedAsync(Person person, Right right, string entity, Guid id, IReadOnlyList<string> names, string[] replaced, CancellationToken cancel)
     {
-        if (!right.IsWhole)
+        var reading = _rights.Of(person, RecordAction.Read, entity);
+        if (!right.IsWhole || (replaced.Length > 0 && !reading.IsWhole))
         {
-            var on = await OnRecordAsync(null, person, entity, id, [right, _rights.Of(person, RecordAction.Read, entity)], cancel);
+            var on = await OnRecordAsync(null, person, entity, id, [right, reading], cancel);
             MustBeAllowed(on[0], !on[1].IsNone, names);
+            MustBeSeen(on[1], replaced);
+        }
+    }
+
+    /// <summary>All rows of a kind are replaced together. Of one that somebody does not see, that would remove what they never saw.</summary>
+    /// <param name="read">What they see of the record.</param>
+    /// <exception cref="RefusedRecordException">They do not see one of these kinds.</exception>
+    private static void MustBeSeen(RightOnRecord read, IEnumerable<string> kinds)
+    {
+        if (!kinds.All(read.IsAbout))
+        {
+            throw new RefusedRecordException(read.IsNone ? Refusal.NotFound : Refusal.NotAllowed, []);
         }
     }
 
@@ -774,14 +791,14 @@ public sealed class Records
 /// <summary>A record as it was at some time. Each change gives it the next version.</summary>
 public sealed record RecordVersion(Guid Id, long Version);
 
-/// <param name="Values">The value of each field, or null when it has none. That of a reference is the id of the other record or of the person.</param>
+/// <param name="Values">The value of each field, or null when it has none. That of a reference is the id of the other record or of the person. A field that whoever asked may not see is not there.</param>
 /// <param name="References">What people see of each record and person that this one refers to, by the field that does. One that whoever asked may not see is not there.</param>
 /// <param name="MayUpdate">Whether the person who asked can update it as it is now.</param>
 public record Record(RecordVersion Version, IReadOnlyDictionary<string, string?> Values, IReadOnlyDictionary<string, string> References, bool MayUpdate);
 
 /// <summary>A record with all that belongs to it.</summary>
 /// <param name="Title">What people see of it where another refers to it, or nothing when its entity does not say that.</param>
-/// <param name="Rows">Those of each kind in their order.</param>
+/// <param name="Rows">Those of each kind in their order. A kind that the person who asked may not see is not there.</param>
 /// <param name="Workflows">Those that the person who asked can run on it as it is now.</param>
 public sealed record FullRecord(
     RecordVersion Version,

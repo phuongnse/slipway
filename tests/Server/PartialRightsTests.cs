@@ -151,6 +151,27 @@ public sealed class PartialRightsTests : IAsyncLifetime
         Assert.Equal(["4"], await _slipway.ReadSqlAsync("SELECT count(*)::text FROM slipway.history"));
     }
 
+    /// <summary>A reviser may change the lines of every paper, and sees those of P1 alone.</summary>
+    [Fact]
+    public async Task Nobody_replaces_rows_that_they_do_not_see()
+    {
+        using var reviser = await _slipway.SignedInAsync("programme-keeper", "reviser");
+        object Lines(params object[] lines) => new { version = 2, values = new { }, rows = new { lines } };
+        var line = new { values = new { company = _company } };
+
+        // Whether a line is there already cannot be found out by entering it either.
+        foreach (var entered in (object[])[Lines(line), Lines(), Lines(new { values = new { company = _otherCompany } })])
+        {
+            Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(reviser, "PATCH", $"paper/{_others}", entered)).Status);
+        }
+
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(reviser, "PATCH", $"paper/{_others}", Changed(2, ("code", "P3")))).Status);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(reviser, "PATCH", $"paper/{_own}", Lines(line))).Status);
+
+        Assert.Equal(["P1 1", "P3 2"], await _slipway.ReadSqlAsync(
+            """SELECT code || ' ' || (SELECT count(*) FROM "app-permits"."paper.lines" WHERE _record = paper._id) FROM "app-permits".paper ORDER BY code"""));
+    }
+
     [Fact]
     public async Task Two_roles_together_allow_no_more_than_each()
     {

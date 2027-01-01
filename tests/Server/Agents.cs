@@ -2,7 +2,8 @@ namespace Slipway.Tests.Server;
 
 /// <summary>
 /// The papers and permits of <see cref="Issuing"/>, with agents who see and change only those of the companies that they
-/// act for, and not who proposed a paper. An auditor sees everything and changes nothing.
+/// act for, and not who proposed a paper. An auditor sees everything and changes nothing. A reviser may change every paper,
+/// and sees of it the code, and the company and the lines only where it is of their company.
 /// </summary>
 internal static class Agents
 {
@@ -29,6 +30,14 @@ internal static class Agents
                 { "entity": "permit", "may": ["read"], "only": "belongsTo(company)", "fields": ["number", "paper", "companyName", "validTo"] },
                 { "entity": "company", "may": ["read"], "only": "belongsTo(currentRecord())" }],
               "workflows": ["propose"] }
+            """),
+        ("roles/reviser.json",
+            """
+            { "records": [
+                { "entity": "paper", "may": ["read"], "fields": ["code"] },
+                { "entity": "paper", "may": ["read"], "only": "belongsTo(company)", "fields": ["code", "company", "lines"] },
+                { "entity": "paper", "may": ["update"], "fields": ["code", "company", "lines"] },
+                { "entity": "company", "may": ["read"] }] }
             """),
         ("roles/auditor.json", """{ "records": [{ "entity": "paper", "may": ["read"] }, { "entity": "permit", "may": ["read"] }, { "entity": "company", "may": ["read"] }] }"""),
     ];

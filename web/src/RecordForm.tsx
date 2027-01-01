@@ -17,10 +17,13 @@ type Note = { name: Path; errors: string[]; warnings: string[] }
 const textsIn = (fields: FieldView[], values: ShownRow['values'] | undefined) =>
   Object.fromEntries(fields.map(({ name }) => [name, values?.[name] ?? '']))
 
-/** What the form asks for, which for a new record can be something else than for one that is there. */
+/**
+ * What the form asks for, which for a new record can be something else than for one that is there. Of one that is there,
+ * only what came with it: the rest is hidden from the person, and would stand in the form as if it were empty.
+ */
 const asked = ({ fields, rows }: PartView, record?: Known) => ({
-  fields: fields.filter(({ added, changed }) => (record ? changed : added)),
-  rows: rows.filter(({ added, changed }) => (record ? changed : added)),
+  fields: fields.filter(({ name, added, changed }) => (record ? changed && name in record.values : added)),
+  rows: rows.filter(({ name, added, changed }) => (record ? changed && name in (record.rows ?? {}) : added)),
 })
 
 const entryOf = (part: PartView, record?: Known): Entry => ({
@@ -92,9 +95,9 @@ export function RecordForm({
   saved: (id: string) => void
 }) {
   const words = useWords()
-  const { fields, rows: kinds } = asked(part, record)
   // The record as this form knows it, which changes when somebody else saved it meanwhile.
   const [known, setKnown] = useState(record)
+  const { fields, rows: kinds } = asked(part, known)
   const [texts, setTexts] = useState(() => namesIn(record))
   const [problem, setProblem] = useState<Failed>()
   const [firstWrong, setFirstWrong] = useState<Path>()
@@ -130,7 +133,10 @@ export function RecordForm({
       return (await records.run(known, workflow, values)).id
     }
 
-    const other = Object.entries(values).filter(([name, value]) => value !== (known.values[name] ?? ''))
+    // Only of what the form asks for now. It still holds what it asked for before somebody else saved the record.
+    const other = fields
+      .map(({ name }) => [name, values[name]!] as const)
+      .filter(([name, value]) => value !== (known.values[name] ?? ''))
     // The server asks whether each kind that it gets may be changed, so it gets none that is as it was. Which rows of the
     // others are not, it finds itself.
     const touched = kinds.filter((kind) => !areAsThere(kind, rows[kind.name]!, known.rows?.[kind.name]))
@@ -163,8 +169,10 @@ export function RecordForm({
   const takeOver = async (id: string, entered: Entry) => {
     const latest = await records.find(id)
     const theirs = entryOf(part, latest)
-    const said = lost(fields, (field) => ['values', field], theirs.values, entered.values, known?.values)
-    for (const kind of kinds) {
+    // What the person sees of it can be something else now.
+    const now = asked(part, latest)
+    const said = lost(now.fields, (field) => ['values', field], theirs.values, entered.values, known?.values)
+    for (const kind of now.rows) {
       const mine = entered.rows[kind.name] ?? []
       const before = new Map(known?.rows?.[kind.name]?.map((row) => [row.id, row.values]))
       const rows: RowEntry[] = []
