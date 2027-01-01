@@ -48,7 +48,7 @@ export function RecordHistory({
           title: words.when,
           render: (_, { at }) => <span style={{ whiteSpace: 'nowrap' }}>{time.format(new Date(at))}</span>,
         },
-        { key: 'who', title: words.who, dataIndex: 'person' },
+        { key: 'who', title: words.who, render: (_, { person }) => person ?? words.somebodyElse },
         {
           key: 'what',
           title: words.what,
@@ -136,7 +136,7 @@ function Value({
   references: References
 }) {
   const words = useWords()
-  const seen = (value: string | null) => shownValue(field, value, value && references[value]) ?? words.nothing
+  const seen = (value: string | null) => shownValue(field, value, value && references[value], words) ?? words.nothing
   return (
     <>
       {field.label}: {whole ? seen(change.new ?? change.old) : `${seen(change.old)} → ${seen(change.new)}`}

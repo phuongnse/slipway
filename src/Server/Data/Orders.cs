@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Slipway.Model;
+using Slipway.Model.Expressions;
 
 namespace Slipway.Server.Data;
 
@@ -48,12 +49,21 @@ internal sealed class Orders(Application application, Sql sql, string language, 
     public IEnumerable<OrderIndex> Indexes() => application.Entities
         .SelectMany(entity => entity.Value.SortedBy.Select(name => (Entity: entity.Key, Field: FieldOf(entity.Key, name))))
         .SelectMany(sorted => IndexesOf(sorted.Entity, sorted.Field))
-        .Concat(application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().SelectMany(IndexesOf)).Distinct();
+        .Concat(application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().SelectMany(IndexesOf))
+        .Concat(application.Roles.Values.SelectMany(role => role.Records).SelectMany(grant => IndexesFor(grant.Entity, grant.Only)))
+        .Concat(application.Entities.Where(entity => entity.Value.Members is not null).Select(entity => IndexOn(entity.Key, entity.Value.Members!.Person)))
+        .Distinct();
+
+    /// <summary>What belongs to a person is few beside all. It is found by the field that says so, and then sorted.</summary>
+    private IEnumerable<OrderIndex> IndexesFor(string entity, Expression? only) =>
+        (only?.FoundBy ?? []).Select(field => IndexOn(entity, field));
+
+    private OrderIndex IndexOn(string entity, string field) => Index(entity, [Sql.Column(field), Sql.Id]);
 
     /// <summary>
     /// A table that shows only some records has an index with only those, in the order in which it opens. In another order
     /// they are read and sorted, which are few beside all. What is asked about the person is no part of the index, and
-    /// looked at while reading.
+    /// looked at while reading. Where it says in which field the person has to be, that has an index of its own.
     /// </summary>
     private IEnumerable<OrderIndex> IndexesOf(Table table)
     {
@@ -63,6 +73,11 @@ internal sealed class Orders(Application application, Sql sql, string language, 
             var first = FieldOf(table.Of, application.Entities[table.Of].SortedBy[0]);
             var keys = first.To is null && Field.FitInIndex([first]) ? Ordered([first], descending: false) : Sql.Id;
             yield return Index(table.Of, [keys], $" WHERE {string.Join(" AND ", parts)}");
+        }
+
+        foreach (var index in IndexesFor(table.Of, table.Only))
+        {
+            yield return index;
         }
     }
 
@@ -75,7 +90,7 @@ internal sealed class Orders(Application application, Sql sql, string language, 
 
         // Where some have no value, all of them are read and sorted.
         var others = field.Required ? IndexesOver(to, ShownBy(to)).ToList() : [];
-        return others.Count == 0 ? others : others.Append(Index(entity, [Sql.Column(field.Name), Sql.Id]));
+        return others.Count == 0 ? others : others.Append(IndexOn(entity, field.Name));
     }
 
     private IEnumerable<OrderIndex> IndexesOver(string entity, List<Field> fields)

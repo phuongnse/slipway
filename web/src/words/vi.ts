@@ -31,6 +31,8 @@ export const vi: Words = {
   recordAdded: 'Thêm mới',
   rowWas: { added: 'thêm dòng', changed: 'sửa dòng', removed: 'xóa dòng' },
   nothing: 'trống',
+  hidden: '(bạn không được xem)',
+  somebodyElse: 'Người khác',
   range: (from, to, total) => `${from}–${to} trong ${total}`,
   wrong: {
     unknown: () => 'Mục này không còn nữa. Hãy tải lại trang.',

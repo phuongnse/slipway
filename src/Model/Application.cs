@@ -18,8 +18,20 @@ public sealed record Application(
     IReadOnlyDictionary<string, Site> Sites)
 {
     /// <summary>Whether one of the roles lets somebody do something with the records of an entity. A role that the application does not have grants nothing.</summary>
-    public bool May(IEnumerable<string> roles, RecordAction action, string entity) =>
-        roles.Any(name => Roles.TryGetValue(name, out var role) && role.Records.Any(grant => grant.Entity == entity && grant.May.Contains(action)));
+    public bool May(IEnumerable<string> roles, RecordAction action, string entity) => GrantsOf(roles, action, entity).Count > 0;
+
+    /// <summary>All that lets somebody do something with the records of an entity. One of them is enough for a record.</summary>
+    /// <param name="workflow">When it is for running this one, only the roles count that may run it. So two roles never add up to more than each allows.</param>
+    public IReadOnlyList<Grant> GrantsOf(IEnumerable<string> roles, RecordAction action, string entity, string? workflow = null)
+    {
+        var grants = roles.Select(Roles.GetValueOrDefault).OfType<Role>().Where(role => workflow is null || role.Workflows.Contains(workflow))
+            .SelectMany(role => role.Records).Where(grant => grant.Entity == entity && grant.May.Contains(action)).ToList();
+        return grants.Find(grant => grant.IsWhole) is { } whole ? [whole] : grants;
+    }
+
+    /// <summary>The entity whose records tell who belongs to those of another one, or null when none does.</summary>
+    public string? MembersOf(string entity) =>
+        Entities.FirstOrDefault(other => other.Value.Members is { } members && other.Value.Fields.Any(field => field.Name == members.Of && field.To == entity)).Key;
 
     /// <summary>Whether one of the roles lets somebody run a workflow. Whether a record is ready for it, its condition says.</summary>
     public bool MayRun(IEnumerable<string> roles, string workflow) =>
@@ -50,7 +62,17 @@ public sealed record Entity(
     IReadOnlyList<string> ShownBy,
     IReadOnlyList<string> SortedBy,
     IReadOnlyList<RowKind> Rows,
-    Expression? UpdateWhen);
+    Expression? UpdateWhen)
+{
+    /// <summary>What its records tell about who belongs to what, or null when they tell nothing of that.</summary>
+    public Members? Members { get; init; }
+}
+
+/// <summary>Says that each record of an entity lets somebody belong to another record, such as a person to a company.</summary>
+/// <param name="Person">The field with the person.</param>
+/// <param name="Of">The field with what they belong to.</param>
+/// <param name="Only">The condition under which a record counts, or null when each does.</param>
+public sealed record Members(string Person, string Of, Expression? Only);
 
 /// <summary>
 /// A kind of rows that each record of an entity has. They belong to their record: whoever may see or change that may do
@@ -161,7 +183,7 @@ public abstract record Part(string Of, IReadOnlyList<RecordAction> Actions);
 /// <param name="Fields">Those that have a column, in the order of the columns.</param>
 /// <param name="Only">
 /// The condition for a record to be in the table, or null when all are. It spares people what does not matter to them
-/// there, and protects nothing: whoever may read the records can read all.
+/// there, and protects nothing. That is for the roles to do.
 /// </param>
 public sealed record Table(string Of, IReadOnlyList<RecordAction> Actions, string? Opens, IReadOnlyList<string> Fields, Expression? Only = null) : Part(Of, Actions);
 
@@ -181,7 +203,15 @@ public sealed record Theme(string Color);
 /// <param name="Workflows">Those that they may run. That is no right to update the records.</param>
 public sealed record Role(IReadOnlyList<Grant> Records, IReadOnlyList<string> Workflows);
 
-public sealed record Grant(string Entity, IReadOnlyList<RecordAction> May);
+/// <param name="Only">The condition for a record to be one of those that it is about, or null when all are. Any other is as if it were not there.</param>
+/// <param name="Fields">The fields and the kinds of rows that it is about, or null when that is all of them. Also with those that the entity gets later.</param>
+public sealed record Grant(string Entity, IReadOnlyList<RecordAction> May, Expression? Only = null, IReadOnlyList<string>? Fields = null)
+{
+    public bool IsWhole => Only is null && Fields is null;
+
+    /// <param name="name">That of a field or of a kind of rows.</param>
+    public bool IsAbout(string name) => Fields?.Contains(name) != false;
+}
 
 public enum RecordAction
 {

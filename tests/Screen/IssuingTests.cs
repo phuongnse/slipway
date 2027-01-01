@@ -46,7 +46,8 @@ public sealed class IssuingTests : IAsyncLifetime
         await Expect(officer.Row("Proposed → Submitted")).ToContainTextAsync("Proposed by: programme-keeper → empty");
 
         await keeper.Page.ReloadAsync();
-        await Expect(keeper.Page.GetByText("Too few").First).ToBeVisibleAsync();
+        // The history has it too, with more around it.
+        await Expect(keeper.Page.GetByText("Too few", new() { Exact = true })).ToBeVisibleAsync();
         await RunAsync(keeper, "Propose");
         await officer.Page.ReloadAsync();
         await RunAsync(officer, "Issue");
@@ -73,9 +74,10 @@ public sealed class IssuingTests : IAsyncLifetime
         await ShowsAsync(keeper, "To propose", "P1");
         await ShowsAsync(keeper, "To decide");
         // A new one is added among all.
-        await Expect(keeper.Button("Add")).ToBeHiddenAsync();
+        var add = keeper.Page.GetByRole(AriaRole.Link, new() { Name = "Add", Exact = true });
+        await Expect(add).ToBeHiddenAsync();
         await ShowsAsync(keeper, "Papers", "P1");
-        await Expect(keeper.Page.GetByRole(AriaRole.Link, new() { Name = "Add", Exact = true })).ToBeVisibleAsync();
+        await Expect(add).ToBeVisibleAsync();
 
         await ShowsAsync(keeper, "To propose", "P1");
         await keeper.Page.GetByRole(AriaRole.Link, new() { Name = "P1", Exact = true }).ClickAsync();

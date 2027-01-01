@@ -5,7 +5,7 @@ namespace Slipway.Model.Expressions;
 /// the record, texts, whole numbers, <c>null</c> for nothing and <c>currentUser()</c>, compares two with == or != and joins
 /// that with and, or, not and ( ). Whole numbers can be added with + and -. One that gives a value to write can also name
 /// <c>today()</c>, <c>addDays(today(), 30)</c>, <c>currentRecord()</c>, and fields of a record that this one refers to, such
-/// as <c>company.name</c>. It can only read, and always comes to an end. One that could go wrong with some record is refused
+/// as <c>company.name</c>. A right can also name <c>belongsTo(company)</c> and <c>currentRecord()</c>. It can only read, and always comes to an end. One that could go wrong with some record is refused
 /// when the file is read. Only a step that counts on from a date which it wrote itself could still leave the year 9999,
 /// after very many times.
 /// </summary>
@@ -13,6 +13,12 @@ public sealed class Expression
 {
     /// <summary>What calls whoever is asking.</summary>
     public const string CurrentUser = Checker.CurrentUser;
+
+    /// <summary>What calls the record that a right is asked for, or that a workflow runs on.</summary>
+    public const string CurrentRecord = Checker.CurrentRecord;
+
+    /// <summary>What asks whether the person belongs to a record. Only a right does, which PostgreSQL alone answers.</summary>
+    public const string BelongsTo = Checker.BelongsTo;
 
     private Expression(Node root)
     {
@@ -27,7 +33,34 @@ public sealed class Expression
     public IReadOnlyList<Through> Named { get; }
 
     /// <summary>Whether the answer can be another one for somebody else.</summary>
-    public bool NamesPerson => In(Root).Any(node => node is CallNode { Name: CurrentUser });
+    public bool NamesPerson => In(Root).Any(node => node is CallNode { Name: CurrentUser or BelongsTo });
+
+    /// <summary>The fields of the record that it names.</summary>
+    public IEnumerable<string> Fields => In(Root).OfType<FieldNode>().Select(node => node.Name).Distinct();
+
+    /// <summary>To what it asks whether the person belongs: each time the field that refers to it, or null for the record itself.</summary>
+    public IEnumerable<string?> Belongings => In(Root).OfType<CallNode>().Where(node => node.Name == BelongsTo).Select(BelongingOf).Distinct();
+
+    /// <summary>
+    /// The fields in which the records for which this is true have the person or what they belong to. Looking in them finds
+    /// all of these records, and with none of them it is their id that does. Null when only reading every record finds them.
+    /// </summary>
+    public IReadOnlyList<string>? FoundBy => Root switch
+    {
+        PairNode { Joining: Joining.Same, Left: FieldNode named, Right: CallNode { Name: CurrentUser } } => [named.Name],
+        PairNode { Joining: Joining.Same, Left: CallNode { Name: CurrentUser }, Right: FieldNode named } => [named.Name],
+        CallNode { Name: BelongsTo } belongs => BelongingOf(belongs) is { } name ? [name] : [],
+
+        // Where both have to be true, what finds those of one side is enough. Where one of them has to be, each side needs its own.
+        PairNode { Joining: Joining.And } pair => (new Expression(pair.Left).FoundBy, new Expression(pair.Right).FoundBy) switch
+        {
+            (null, var other) => other,
+            (var one, null) => one,
+            var (one, other) => [.. one, .. other],
+        },
+        PairNode { Joining: Joining.Or } pair => new Expression(pair.Left).FoundBy is { } one && new Expression(pair.Right).FoundBy is { } other ? [.. one, .. other] : null,
+        _ => null,
+    };
 
     /// <summary>The conditions that all have to be true for this one to be true: those that it joins with and, or itself.</summary>
     public IReadOnlyList<Expression> Parts => Root is PairNode { Joining: Joining.And } pair
@@ -48,6 +81,19 @@ public sealed class Expression
         new Checker(fields).MustBeCondition(root);
         return new Expression(root);
     }
+
+    /// <summary>Reads the condition of a right, which can also ask to what the person belongs.</summary>
+    /// <param name="entity">The one whose records it is about.</param>
+    /// <exception cref="ExpressionException">It is no condition.</exception>
+    public static Expression Right(string text, IReadOnlyList<Field> fields, string entity)
+    {
+        var root = Parser.Parse(text);
+        new Checker(fields, rightOn: entity).MustBeCondition(root);
+        return new Expression(root);
+    }
+
+    /// <summary>To what one <c>belongsTo</c> asks: the field that refers to it, or null for the record itself.</summary>
+    public static string? BelongingOf(CallNode belongs) => (belongs.Given[0] as FieldNode)?.Name;
 
     /// <param name="to">The field that is to get the value.</param>
     /// <exception cref="ExpressionException">It is no value for that field.</exception>

@@ -4,6 +4,8 @@ import { recordsOf } from './api'
 import { labelOf } from './labelOf'
 import { ReferenceInput } from './ReferenceInput'
 import type { FieldView, FoundRecord } from './server'
+import { useWords } from './words'
+import type { Words } from './words/en'
 
 /** Where something stands in what a form holds. */
 export type Path = (string | number)[]
@@ -28,8 +30,8 @@ export const SharedContext = createContext<Shared>({
 })
 
 /** What people see of a value that a form holds. */
-export const seen = (field: FieldView, value: string, texts: Shared['texts']) =>
-  (field.to ? texts[value] : undefined) ?? labelOf(field, value)
+export const seen = (field: FieldView, value: string, texts: Shared['texts'], words: Words) =>
+  field.to && value ? (texts[value] ?? words.hidden) : labelOf(field, value)
 
 /** Asks for one field, of a record or of a row. */
 export function FieldInput({
@@ -45,6 +47,7 @@ export function FieldInput({
   /** What a screen reader calls it in a row, where the label stands over all rows. */
   row?: string
 }) {
+  const words = useWords()
   const { application, texts, chosen, changed } = useContext(SharedContext)
   const { label, type, required, multiline, min, choices, to } = field
   const records = useMemo(() => (to ? recordsOf(application, to) : undefined), [application, to])
@@ -56,7 +59,7 @@ export function FieldInput({
       // The form holds a text for every field, and "" is nothing. The list shows nothing only without a value.
       getValueProps={(value: string) => ({
         value: value || undefined,
-        ...(records && { text: seen(field, value, texts) }),
+        ...(records && { text: seen(field, value, texts, words) }),
       })}
       normalize={(value?: string) => value ?? ''}
     >

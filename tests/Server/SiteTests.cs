@@ -59,15 +59,15 @@ public sealed partial class SiteTests : IAsyncLifetime
               { "name": "direction", "label": { "vi": "Chiều", "en": "Direction" }, "type": "choice", "required": true, "choices": [
                 { "name": "import", "label": { "vi": "Nhập khẩu", "en": "Import" } }, { "name": "export", "label": { "vi": "Xuất khẩu", "en": "Export" } }] }] }
             """));
-        using var officer = await slipway.SignedInAsync("officer", "officer");
-        officer.Http.DefaultRequestHeaders.Add("Accept-Language", "en");
+        using var keeper = await slipway.SignedInAsync("programme-keeper", "programme-keeper");
+        keeper.Http.DefaultRequestHeaders.Add("Accept-Language", "en");
 
-        var site = await officer.Http.GetFromJsonAsync<JsonElement>(Office, Cancel);
+        var site = await keeper.Http.GetFromJsonAsync<JsonElement>(Office, Cancel);
 
         Assert.Equal(
             [
-                """{"name":"days","label":"Days","type":"integer","entered":true,"required":false,"maxLength":null,"multiline":false,"min":-1,"max":90,"choices":[],"to":null}""",
-                """{"name":"direction","label":"Direction","type":"choice","entered":true,"required":true,"maxLength":null,"multiline":false,"min":null,"max":null,"choices":[{"name":"import","label":"Import"},{"name":"export","label":"Export"}],"to":null}""",
+                """{"name":"days","label":"Days","type":"integer","added":true,"changed":true,"required":false,"maxLength":null,"multiline":false,"min":-1,"max":90,"choices":[],"to":null}""",
+                """{"name":"direction","label":"Direction","type":"choice","added":true,"changed":true,"required":true,"maxLength":null,"multiline":false,"min":null,"max":null,"choices":[{"name":"import","label":"Import"},{"name":"export","label":"Export"}],"to":null}""",
             ],
             site.GetProperty("pages")[0].GetProperty("content")[0].GetProperty("fields").EnumerateArray().Select(field => field.GetRawText()));
     }

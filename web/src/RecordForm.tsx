@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { failed, type Failed, type Records } from './api'
 import { FieldInput, seen, SharedContext, type Path, type Shared } from './FieldInput'
 import { emptyRow, pathOf, RowsInput, type RowEntry } from './RowsInput'
-import type { FieldProblem, FieldView, ListedRecord, PartView, ShownRecord, ShownRow } from './server'
+import type { FieldProblem, FieldView, ListedRecord, PartView, RowsView, ShownRecord, ShownRow } from './server'
 import { useWords } from './words'
 
 /** What a form holds: a text for every field, and "" where there is nothing. */
@@ -17,10 +17,19 @@ type Note = { name: Path; errors: string[]; warnings: string[] }
 const textsIn = (fields: FieldView[], values: ShownRow['values'] | undefined) =>
   Object.fromEntries(fields.map(({ name }) => [name, values?.[name] ?? '']))
 
-const entryOf = ({ fields, rows }: PartView, record?: Known): Entry => ({
-  values: textsIn(asked(fields), record?.values),
+/**
+ * What the form asks for, which for a new record can be something else than for one that is there. Of one that is there,
+ * only what came with it: the rest is hidden from the person, and would stand in the form as if it were empty.
+ */
+const asked = ({ fields, rows }: PartView, record?: Known) => ({
+  fields: fields.filter(({ name, added, changed }) => (record ? changed && name in record.values : added)),
+  rows: rows.filter(({ name, added, changed }) => (record ? changed && name in (record.rows ?? {}) : added)),
+})
+
+const entryOf = (part: PartView, record?: Known): Entry => ({
+  values: textsIn(asked(part, record).fields, record?.values),
   rows: Object.fromEntries(
-    rows.map((kind) => {
+    asked(part, record).rows.map((kind) => {
       const there = (record?.rows?.[kind.name] ?? []).map(({ id, values }) => ({
         id,
         values: textsIn(kind.fields, values),
@@ -38,12 +47,17 @@ const namesIn = (record?: Known): Shared['texts'] =>
     ),
   )
 
-/** The fields that somebody enters. */
-const asked = (fields: FieldView[]) => fields.filter(({ entered }) => entered)
+/** Whether the rows of one kind are still those that the record has. */
+const areAsThere = ({ fields }: RowsView, entered: RowEntry[], there: ShownRow[] = []) =>
+  entered.length === there.length &&
+  entered.every(
+    ({ id, values }, index) =>
+      id === there[index]!.id && fields.every(({ name }) => values[name] === (there[index]!.values[name] ?? '')),
+  )
 
 /** Lets somebody begin with the first field of a form that has just come up. */
-export function focusFirst(form: FormInstance<Entry>, id: string, { fields }: PartView) {
-  const first = asked(fields)[0]
+export function focusFirst(form: FormInstance<Entry>, id: string, part: PartView, record?: Known) {
+  const first = asked(part, record).fields[0]
   // Whoever was faster than the form is in a field already, and what they type has to stay there.
   if (first && !document.getElementById(id)?.contains(document.activeElement)) {
     form.focusField(['values', first.name])
@@ -81,9 +95,9 @@ export function RecordForm({
   saved: (id: string) => void
 }) {
   const words = useWords()
-  const fields = asked(part.fields)
   // The record as this form knows it, which changes when somebody else saved it meanwhile.
   const [known, setKnown] = useState(record)
+  const { fields, rows: kinds } = asked(part, known)
   const [texts, setTexts] = useState(() => namesIn(record))
   const [problem, setProblem] = useState<Failed>()
   const [firstWrong, setFirstWrong] = useState<Path>()
@@ -109,19 +123,25 @@ export function RecordForm({
   )
 
   const store = async ({ values, rows }: Entry) => {
-    const sent = part.rows.length > 0 ? rows : undefined
+    const rowsOf = (sent: RowsView[]) =>
+      sent.length > 0 ? Object.fromEntries(sent.map(({ name }) => [name, rows[name]!])) : undefined
     if (!known) {
-      return (await records.create({ values, rows: sent })).id
+      return (await records.create({ values, rows: rowsOf(kinds) })).id
     }
 
     if (workflow) {
       return (await records.run(known, workflow, values)).id
     }
 
-    const other = Object.entries(values).filter(([name, value]) => value !== (known.values[name] ?? ''))
-    if (other.length > 0 || sent) {
-      // The server itself finds which rows are not as they were.
-      await records.update(known, { values: Object.fromEntries(other), rows: sent })
+    // Only of what the form asks for now. It still holds what it asked for before somebody else saved the record.
+    const other = fields
+      .map(({ name }) => [name, values[name]!] as const)
+      .filter(([name, value]) => value !== (known.values[name] ?? ''))
+    // The server asks whether each kind that it gets may be changed, so it gets none that is as it was. Which rows of the
+    // others are not, it finds itself.
+    const touched = kinds.filter((kind) => !areAsThere(kind, rows[kind.name]!, known.rows?.[kind.name]))
+    if (other.length > 0 || touched.length > 0) {
+      await records.update(known, { values: Object.fromEntries(other), rows: rowsOf(touched) })
     }
 
     return known.id
@@ -141,7 +161,7 @@ export function RecordForm({
       return {
         name: pathTo(field.name),
         errors: [],
-        warnings: isLost ? [words.youEntered(seen(field, value, texts))] : [],
+        warnings: isLost ? [words.youEntered(seen(field, value, texts, words))] : [],
       }
     })
 
@@ -149,8 +169,10 @@ export function RecordForm({
   const takeOver = async (id: string, entered: Entry) => {
     const latest = await records.find(id)
     const theirs = entryOf(part, latest)
-    const said = lost(fields, (field) => ['values', field], theirs.values, entered.values, known?.values)
-    for (const kind of part.rows) {
+    // What the person sees of it can be something else now.
+    const now = asked(part, latest)
+    const said = lost(now.fields, (field) => ['values', field], theirs.values, entered.values, known?.values)
+    for (const kind of now.rows) {
       const mine = entered.rows[kind.name] ?? []
       const before = new Map(known?.rows?.[kind.name]?.map((row) => [row.id, row.values]))
       const rows: RowEntry[] = []
@@ -209,7 +231,7 @@ export function RecordForm({
       ...fields.flatMap((field) =>
         at(['values', field.name], (one) => !one.row && one.field === field.name, ofField(field)),
       ),
-      ...part.rows.flatMap((kind) => [
+      ...kinds.flatMap((kind) => [
         ...at(
           ['rows', kind.name],
           (one) => !one.row && one.field === kind.name,
@@ -277,7 +299,7 @@ export function RecordForm({
           {fields.map((field) => (
             <FieldInput key={field.name} field={field} path={['values', field.name]} />
           ))}
-          {part.rows.map((kind) => (
+          {kinds.map((kind) => (
             <RowsInput key={kind.name} kind={kind} />
           ))}
         </SharedContext>

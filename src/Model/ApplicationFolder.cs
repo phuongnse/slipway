@@ -110,6 +110,8 @@ public static partial class ApplicationFolder
                 // Only now, since what is missing or misspelt would make references seem wrong that are not.
                 FindRecordsWithoutName(application);
                 FindReferencesNotToBeRead(application);
+                FindWrongMembers(application);
+                FindRightsThatHideTooMuch(application);
                 FindWrongPagesOfRecords(application);
                 FindSlowOrders(application);
                 FindWrongPlacesOfWorkflows(application);
@@ -141,8 +143,8 @@ public static partial class ApplicationFolder
         }
 
         /// <summary>
-        /// A record shows the names of those that it refers to, so whoever may use it could read what they may not. As no
-        /// role allows that, no mix of roles does either, and the records need not ask again.
+        /// A record shows the names of those that it refers to. Where a role may read none of these, it is a mistake. Where
+        /// it may read some, the records ask for each.
         /// </summary>
         private void FindReferencesNotToBeRead(Application application)
         {
@@ -150,7 +152,7 @@ public static partial class ApplicationFolder
             {
                 foreach (var (index, grant) in role.Records.Index())
                 {
-                    foreach (var other in ReferredTo(application.Entities[grant.Entity]).Where(other => !application.May([name], RecordAction.Read, other)))
+                    foreach (var other in ReferredTo(application.Entities[grant.Entity], grant.IsAbout).Where(other => !application.May([name], RecordAction.Read, other)))
                     {
                         Problems.Add(new Problem(ProblemCode.Value, $"roles/{name}.json", $"/records/{index}",
                             $"Records of \"{grant.Entity}\" show those of \"{other}\" that they refer to, and this role may not read them. Let it read \"{other}\" too."));
@@ -158,6 +160,77 @@ public static partial class ApplicationFolder
                 }
             }
         }
+
+        private void FindWrongMembers(Application application)
+        {
+            var told = new Dictionary<string, string>();
+            foreach (var (name, entity) in application.Entities.Where(entity => entity.Value.Members is not null))
+            {
+                var of = entity.Fields.Single(field => field.Name == entity.Members!.Of).To!;
+                if (!told.TryAdd(of, name))
+                {
+                    Problems.Add(new Problem(ProblemCode.Twice, $"entities/{name}.json", "/members", $"The records of \"{told[of]}\" say already who belongs to those of \"{of}\"."));
+                }
+            }
+
+            foreach (var (name, role) in application.Roles)
+            {
+                foreach (var (index, grant) in role.Records.Index())
+                {
+                    foreach (var to in (grant.Only?.Belongings ?? []).Select(field => field is null ? grant.Entity : application.Entities[grant.Entity].Fields.Single(one => one.Name == field).To!)
+                        .Where(to => application.MembersOf(to) is null).Distinct())
+                    {
+                        Problems.Add(new Problem(ProblemCode.Value, $"roles/{name}.json", $"/records/{index}/only",
+                            $"Nothing says who belongs to the records of \"{to}\". An entity does with \"members\": {{ \"person\": ..., \"of\": ... }}, which name a field for a person and one that refers to \"{to}\"."));
+                    }
+                }
+            }
+        }
+
+        /// <summary>People have to know a record, to find it in a list, and to enter all that it needs.</summary>
+        private void FindRightsThatHideTooMuch(Application application)
+        {
+            foreach (var (name, role) in application.Roles)
+            {
+                foreach (var (index, grant) in role.Records.Index())
+                {
+                    var entity = application.Entities[grant.Entity];
+                    List<(string Field, string Why)> needed = [];
+                    if (grant.May.Contains(RecordAction.Read))
+                    {
+                        needed.AddRange(entity.ShownBy.Select(field => (field, "people know these records by it")));
+                        needed.Add((entity.SortedBy[0], "lists open in the order of it"));
+                        needed.AddRange(role.Workflows.Where(workflow => application.Workflows[workflow].Record == grant.Entity)
+                            .SelectMany(workflow => application.Workflows[workflow].Asks.Select(ask => (ask.Field, $"the workflow \"{workflow}\" asks for it"))));
+                    }
+
+                    if (grant.May.Contains(RecordAction.Create))
+                    {
+                        needed.AddRange(Needed(entity).Select(field => (field, "nobody can add a record without it")));
+                    }
+
+                    foreach (var (field, why) in needed.Where(one => !grant.IsAbout(one.Field)).DistinctBy(one => one.Field))
+                    {
+                        Problems.Add(new Problem(ProblemCode.Missing, $"roles/{name}.json", $"/records/{index}/fields", $"\"{field}\" is missing here: {why}."));
+                    }
+
+                    // The screen asks only for what it shows. What this right leaves out is told above already.
+                    var reading = role.Records.Where(other => other.Entity == grant.Entity && other.May.Contains(RecordAction.Read)).ToList();
+                    if (grant.May.Contains(RecordAction.Create) && reading.Count > 0)
+                    {
+                        foreach (var field in Needed(entity).Where(field => grant.IsAbout(field) && !reading.Exists(other => other.IsAbout(field))))
+                        {
+                            Problems.Add(new Problem(ProblemCode.Missing, $"roles/{name}.json", $"/records/{index}",
+                                $"This role may add records of \"{grant.Entity}\" and does not read \"{field}\", without which none can be added. Let a right that reads them name it too."));
+                        }
+                    }
+                }
+            }
+        }
+
+        /// <summary>The fields and kinds of rows that somebody has to enter to add a record.</summary>
+        private static IEnumerable<string> Needed(Entity entity) => entity.Fields.Where(field => field is { Required: true, IsEntered: true }).Select(field => field.Name)
+            .Concat(entity.Rows.Where(rows => rows.Required).Select(rows => rows.Name));
 
         private void FindWrongPagesOfRecords(Application application)
         {
@@ -188,7 +261,15 @@ public static partial class ApplicationFolder
                 }
             }
 
-            var opened = application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().Select(table => table.Opens).ToHashSet();
+            var tables = application.Pages.Values.SelectMany(page => page.Content).OfType<Table>().ToList();
+            foreach (var (name, _) in application.Pages.Where(page => page.Value.Content[0] is SingleRecord && page.Value.Content[0].Actions.Contains(RecordAction.Create)
+                && tables.Where(table => table.Opens == page.Key).ToList() is { Count: > 0 } opening && opening.TrueForAll(table => table.Only is not null)))
+            {
+                Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "/content/0/actions",
+                    "Nobody can create a record here. Only tables with \"only\" open this page, and a new record could be none of theirs. Let one without \"only\" open it too, or leave out \"create\"."));
+            }
+
+            var opened = tables.Select(table => table.Opens).ToHashSet();
             foreach (var name in application.Pages.Keys.Where(name => ShowsRecord(application, name) && !opened.Contains(name)))
             {
                 Problems.Add(new Problem(ProblemCode.Value, $"pages/{name}.json", "", $"Nobody gets to this page. A table opens it with \"opens\": \"{name}\"."));
@@ -267,8 +348,11 @@ public static partial class ApplicationFolder
 
         private static bool ShowsRecord(Application application, string page) => application.Pages[page].Content[0] is SingleRecord;
 
-        private static IEnumerable<string> ReferredTo(Entity entity) =>
-            entity.Fields.Concat(entity.Rows.SelectMany(rows => rows.Fields)).Select(field => field.To).OfType<string>().Distinct();
+        private static IEnumerable<string> ReferredTo(Entity entity) => ReferredTo(entity, _ => true);
+
+        /// <param name="counts">Whether a field or a kind of rows counts, by its name.</param>
+        private static IEnumerable<string> ReferredTo(Entity entity, Func<string, bool> counts) =>
+            entity.Fields.Where(field => counts(field.Name)).Concat(entity.Rows.Where(rows => counts(rows.Name)).SelectMany(rows => rows.Fields)).Select(field => field.To).OfType<string>().Distinct();
 
         private static bool IsKnown(string file) =>
             file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "workflows/" or "pages/" or "roles/" or "sites/";
@@ -328,8 +412,28 @@ public static partial class ApplicationFolder
                 entity.Optional("shownBy", shownBy => ShownBy(shownBy, fields), []),
                 entity.Optional("sortedBy", sortedBy => SortedBy(sortedBy, fields, sound), sortable),
                 entity.Optional("rows", rows => rows.List(kind => Rows(kind, names)), []),
-                entity.Optional("updateWhen", condition => sound ? Condition(condition, fields) : null, null));
+                entity.Optional("updateWhen", condition => sound ? Condition(condition, fields) : null, null))
+            {
+                Members = entity.Optional("members", members => Members(members, sound ? fields : null), (Members?)null),
+            };
         });
+
+        /// <param name="fields">Those of the entity, or null when something is wrong with them.</param>
+        private static Members Members(JsonPlace place, IReadOnlyList<Field>? fields) => place.Object(members => new Members(
+            members.Required("person", person => MemberField(person, fields, FieldType.Person, "is for a person"), ""),
+            members.Required("of", of => MemberField(of, fields, FieldType.Reference, "refers to another record"), ""),
+            members.Optional("only", only => Condition(only, fields), null)));
+
+        private static string MemberField(JsonPlace place, IReadOnlyList<Field>? fields, FieldType type, string what)
+        {
+            var name = FieldOf(place, fields);
+            if (fields?.FirstOrDefault(field => field.Name == name) is { } field && field.Type != type)
+            {
+                place.Say(ProblemCode.Value, $"A field that {what} belongs here, and \"{name}\" is none.");
+            }
+
+            return name;
+        }
 
         /// <param name="names">Those of the fields of the entity and of its other rows.</param>
         private RowKind Rows(JsonPlace place, HashSet<string> names) => place.Object(rows =>
@@ -801,10 +905,29 @@ public static partial class ApplicationFolder
             return name;
         }
 
-        private Role Role(JsonPlace file) => file.Object(role => new Role(role.Required("records", records => records.List(record => record.Object(grant => new Grant(
-            grant.Required("entity", EntityOf, ""),
-            grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), [])))), []),
+        private Role Role(JsonPlace file) => file.Object(role => new Role(
+            role.Required("records", records => records.List(Grant), []),
             role.Optional("workflows", workflows => workflows.Set(WorkflowOf), [])));
+
+        private Grant Grant(JsonPlace place) => place.Object(grant =>
+        {
+            var entity = grant.Required("entity", EntityOf, "");
+            var about = _sound.GetValueOrDefault(entity);
+            return new Grant(
+                entity,
+                grant.Required("may", may => may.Set(action => action.OneOf(("read", RecordAction.Read), ("create", RecordAction.Create), ("update", RecordAction.Update))), []),
+                grant.Optional("only", only => only.Text() is var text && about is not null ? Expression(only, text, () => Expressions.Expression.Right(text, about.Fields, entity)) : null, null),
+                grant.Optional<IReadOnlyList<string>?>("fields", fields => fields.Set(field =>
+                {
+                    var name = field.Text();
+                    if (name.Length > 0 && about is not null && !about.Fields.Any(field => field.Name == name) && !about.Rows.Any(rows => rows.Name == name))
+                    {
+                        field.Say(ProblemCode.Unknown, $"The records of \"{entity}\" have no field and no rows \"{name}\".");
+                    }
+
+                    return name;
+                }), null));
+        });
 
         private Site Site(JsonPlace file) => file.Object(site => new Site(
             site.Required("label", Label, _noLabel),

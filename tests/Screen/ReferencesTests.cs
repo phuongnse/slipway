@@ -66,7 +66,7 @@ public sealed class ReferencesTests : IAsyncLifetime
 
         await ChooseAsync(officer, "Holder", "nobody", null);
         await ChooseAsync(officer, "Holder", "C008", "C008 · Company 8");
-        await officer.Dialog.GetByLabel("Agent").HoverAsync(new() { Force = true });
+        await officer.Select("Agent").HoverAsync();
         await officer.Dialog.Locator(".ant-select-clear").ClickAsync();
         await officer.SaveAsync();
 

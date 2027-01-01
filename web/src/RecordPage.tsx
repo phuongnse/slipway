@@ -127,7 +127,7 @@ function Details({
           items={part.fields.map((field) => ({
             key: field.name,
             label: field.label,
-            children: shown(field, record),
+            children: shown(field, record, words),
           }))}
         />
         {part.rows.map(({ name, label, fields }) => (
@@ -144,7 +144,7 @@ function Details({
               key: field.name,
               title: field.label,
               align: alignOf(field),
-              render: (_, row) => shown(field, row),
+              render: (_, row) => shown(field, row, words),
             }))}
           />
         ))}
@@ -200,7 +200,7 @@ function Editor({
     addEventListener('beforeunload', ask)
     return () => removeEventListener('beforeunload', ask)
   }, [])
-  useEffect(() => focusFirst(form, id, part), [form, id, part])
+  useEffect(() => focusFirst(form, id, part, record), [form, id, part, record])
   return (
     <>
       <Typography.Title>

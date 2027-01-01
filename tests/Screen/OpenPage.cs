@@ -51,6 +51,12 @@ internal sealed class OpenPage : IAsyncDisposable
 
     public ILocator Row(string text) => Page.GetByRole(AriaRole.Row).Filter(new() { HasText = text });
 
+    /// <summary>
+    /// What people click of a field of the open form that offers a list. The input itself lies below the value that is chosen,
+    /// so a click on it would have to be forced, and a forced one does not wait until the form stands still.
+    /// </summary>
+    public ILocator Select(string field) => Dialog.Locator(".ant-select").Filter(new() { Has = Page.GetByLabel(field) });
+
     /// <summary>The first value of each record, in the order in which they stand.</summary>
     public ILocator FirstCells => Page.Locator("tbody tr[data-row-key] td:first-child");
 
