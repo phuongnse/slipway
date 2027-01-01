@@ -33,6 +33,7 @@ internal static class Companies
             ["reader"] = new([new Grant("company", [RecordAction.Read])], []),
             ["writer"] = new([new Grant("company", [RecordAction.Create]), new Grant("company", [RecordAction.Update])], []),
         },
+        new Dictionary<string, SignIn>(),
         new Dictionary<string, Site>());
 
     /// <summary>The same with permits beside the companies, which are shown by some of their fields.</summary>

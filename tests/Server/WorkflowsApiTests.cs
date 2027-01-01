@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 /// <summary>The steps of a record, as the browser asks for them.</summary>
 public sealed class WorkflowsApiTests : IAsyncLifetime
 {
-    private const string Records = "/api/permits/records/permit";
+    private const string Records = "/api/permits/office/records/permit";
 
     private Installation _slipway = null!;
     private Browser _officer = null!;
@@ -69,7 +69,7 @@ public sealed class WorkflowsApiTests : IAsyncLifetime
 
         async Task<IEnumerable<string>> OfferedAsync(Browser person)
         {
-            var site = await GetAsync(person, "/api/permits/sites/office");
+            var site = await GetAsync(person, "/api/permits/office");
             return site.GetProperty("recordPages")[0].GetProperty("content")[0].GetProperty("workflows").EnumerateArray().Select(workflow =>
                 $"{workflow.GetProperty("label").GetString()}: {string.Join(", ", workflow.GetProperty("asks").EnumerateArray().Select(field =>
                     $"{field.GetProperty("name").GetString()}{(field.GetProperty("required").GetBoolean() ? " required" : "")}"))}").ToList();

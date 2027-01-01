@@ -26,6 +26,8 @@ public sealed class People
             person uuid REFERENCES slipway.person, application text, role text, PRIMARY KEY (person, application, role))
         """,
         "CREATE TABLE IF NOT EXISTS slipway.session (id uuid PRIMARY KEY, person uuid NOT NULL REFERENCES slipway.person, until timestamptz NOT NULL)",
+        // A session that is older has neither, so it is nobody's any more, and goes when its time is over.
+        "ALTER TABLE slipway.session ADD COLUMN IF NOT EXISTS application text, ADD COLUMN IF NOT EXISTS sign_in text",
     ];
 
     private readonly Application _application;
@@ -54,19 +56,20 @@ public sealed class People
     }
 
     /// <summary>Begins a session, and forgets all whose time is over.</summary>
+    /// <param name="signIn">The sign-in through which they have come. The session is worth something only there.</param>
     /// <returns>Its id, which only the browser of the person may learn.</returns>
-    public async Task<Guid> StartSessionAsync(Guid person, TimeSpan length, CancellationToken cancel = default)
+    public async Task<Guid> StartSessionAsync(Guid person, string signIn, TimeSpan length, CancellationToken cancel = default)
     {
         var id = Guid.NewGuid();
         await using var forget = _source.CreateCommand("DELETE FROM slipway.session WHERE until < now()");
         await forget.ExecuteNonQueryAsync(cancel);
-        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until) VALUES ($1, $2, now() + $3)");
-        Add(command, id, person, length);
+        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until, application, sign_in) VALUES ($1, $2, now() + $3, $4, $5)");
+        Add(command, id, person, length, _application.Name, signIn);
         await command.ExecuteNonQueryAsync(cancel);
         return id;
     }
 
-    /// <summary>Ends a session. Like <see cref="FindAsync(Guid)"/>, which comes before it, nothing can cancel that.</summary>
+    /// <summary>Ends a session. Like <see cref="FindAsync(Guid, string)"/>, which comes before it, nothing can cancel that.</summary>
     public async Task EndSessionAsync(Guid session)
     {
         await using var command = _source.CreateCommand("DELETE FROM slipway.session WHERE id = $1");
@@ -78,15 +81,15 @@ public sealed class People
     /// Asks whose session it is. Every request begins with that, also the one that signs out. If it could be cancelled,
     /// whoever signs out and closes the browser at once would stay signed in.
     /// </summary>
-    /// <returns>The person with the roles that they have now, or null when there is no such session.</returns>
-    public async Task<Person?> FindAsync(Guid session) =>
-        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND until > now())", [session], CancellationToken.None)).SingleOrDefault();
+    /// <returns>The person with the roles that they have now, or null when there is no such session for this sign-in.</returns>
+    public async Task<Person?> FindAsync(Guid session, string signIn) =>
+        (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], CancellationToken.None)).SingleOrDefault();
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
-    public Task<IReadOnlyList<Person>> FindAsync(string name, CancellationToken cancel = default) =>
+    public Task<IReadOnlyList<KnownPerson>> FindAsync(string name, CancellationToken cancel = default) =>
         ReadAsync("WHERE name = $2 OR id::text = $2", [name], cancel);
 
-    public Task<IReadOnlyList<Person>> ListAsync(CancellationToken cancel = default) => ReadAsync("", [], cancel);
+    public Task<IReadOnlyList<KnownPerson>> ListAsync(CancellationToken cancel = default) => ReadAsync("", [], cancel);
 
     /// <returns>Whether that changed anything.</returns>
     public Task<bool> GiveAsync(Guid person, string role, CancellationToken cancel = default) =>
@@ -103,20 +106,20 @@ public sealed class People
         return await command.ExecuteNonQueryAsync(cancel) > 0;
     }
 
-    private async Task<IReadOnlyList<Person>> ReadAsync(string where, object[] values, CancellationToken cancel)
+    private async Task<IReadOnlyList<KnownPerson>> ReadAsync(string where, object[] values, CancellationToken cancel)
     {
         await using var command = _source.CreateCommand(
             $"""
-            SELECT id, name, array_remove(array_agg(role ORDER BY role), NULL)
+            SELECT id, name, issuer, array_remove(array_agg(role ORDER BY role), NULL)
             FROM slipway.person LEFT JOIN slipway.person_role ON person = id AND application = $1
             {where} GROUP BY id ORDER BY name, id
             """);
         Add(command, [_application.Name, .. values]);
         await using var reader = await command.ExecuteReaderAsync(cancel);
-        var people = new List<Person>();
+        var people = new List<KnownPerson>();
         while (await reader.ReadAsync(cancel))
         {
-            people.Add(new Person(reader.GetGuid(0), reader.GetString(1), await reader.GetFieldValueAsync<string[]>(2, cancel)));
+            people.Add(new KnownPerson(reader.GetGuid(0), reader.GetString(1), await reader.GetFieldValueAsync<string[]>(3, cancel), reader.GetString(2)));
         }
 
         return people;
@@ -133,4 +136,7 @@ public sealed class People
 
 /// <param name="Id">What Slipway calls them, for good.</param>
 /// <param name="Roles">Their roles in the application, as they were when this was read.</param>
-public sealed record Person(Guid Id, string Name, IReadOnlyList<string> Roles);
+public record Person(Guid Id, string Name, IReadOnlyList<string> Roles);
+
+/// <param name="Issuer">Who vouches for them. Two people from different places can have the same name.</param>
+public sealed record KnownPerson(Guid Id, string Name, IReadOnlyList<string> Roles, string Issuer) : Person(Id, Name, Roles);

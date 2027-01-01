@@ -40,6 +40,18 @@ public sealed class CommandsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Who_vouches_for_somebody_is_told_so_that_people_with_the_same_name_can_be_told_apart()
+    {
+        await KnowAsync("a");
+        await _slipway.RunSqlAsync("INSERT INTO slipway.person VALUES (gen_random_uuid(), 'https://example.com', '1', 'a')");
+
+        var people = (await DoneAsync("people")).Split(Environment.NewLine);
+
+        Assert.Single(people, line => line.EndsWith("  a: no role  (issuer)", StringComparison.Ordinal));
+        Assert.Single(people, line => line.EndsWith("  a: no role  (https://example.com)", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public async Task What_a_command_does_not_know_is_told()
     {
         await KnowAsync("a");

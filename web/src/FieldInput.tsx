@@ -12,7 +12,7 @@ export type Path = (string | number)[]
 
 /** What all fields of a form have in common. */
 export type Shared = {
-  application: string
+  api: string
   /** What people see of the records that the form knows, by their id. */
   texts: Record<string, string>
   /** Told of a record that is chosen, before the form gets its id. */
@@ -23,7 +23,7 @@ export type Shared = {
 
 /** Set by the form. A field asks here, so that it is drawn again when this changes, also where its row is not. */
 export const SharedContext = createContext<Shared>({
-  application: '',
+  api: '',
   texts: {},
   chosen: () => undefined,
   changed: () => undefined,
@@ -48,9 +48,9 @@ export function FieldInput({
   row?: string
 }) {
   const words = useWords()
-  const { application, texts, chosen, changed } = useContext(SharedContext)
+  const { api, texts, chosen, changed } = useContext(SharedContext)
   const { label, type, required, multiline, min, choices, to } = field
-  const records = useMemo(() => (to ? recordsOf(application, to) : undefined), [application, to])
+  const records = useMemo(() => (to ? recordsOf(api, to) : undefined), [api, to])
   const item = { name, required, ...(row ? { style: { marginBottom: 0 } } : { label }) }
   const control = { 'aria-required': required, 'aria-label': row, onChange: () => changed(path) }
   return type === 'choice' || records ? (

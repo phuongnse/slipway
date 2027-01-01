@@ -34,13 +34,31 @@ public class PeopleTests
         var people = database.PeopleOf(Companies.With(Companies.Code));
         var person = await people.MeetAsync("issuer", "1", "a", Cancel);
 
-        var over = await people.StartSessionAsync(person, TimeSpan.FromSeconds(-1), Cancel);
-        Assert.Null(await people.FindAsync(over));
+        var over = await people.StartSessionAsync(person, "staff", TimeSpan.FromSeconds(-1), Cancel);
+        Assert.Null(await people.FindAsync(over, "staff"));
 
-        var open = await people.StartSessionAsync(person, TimeSpan.FromHours(1), Cancel);
-        Assert.Equal(person, (await people.FindAsync(open))?.Id);
+        var open = await people.StartSessionAsync(person, "staff", TimeSpan.FromHours(1), Cancel);
+        Assert.Equal(person, (await people.FindAsync(open, "staff"))?.Id);
 
         // The one that is left is the open one, or this would fail.
         await Postgres.RunAsync(address, "ALTER TABLE slipway.session ADD CHECK (until > now())");
+    }
+
+    [Fact]
+    public async Task A_session_is_worth_nothing_for_another_sign_in_or_another_application()
+    {
+        var address = await Postgres.NewDatabaseAsync();
+        await using var database = await Database.OpenAsync(address, Cancel);
+        var application = Companies.With(Companies.Code);
+        var people = database.PeopleOf(application);
+        var session = await people.StartSessionAsync(await people.MeetAsync("issuer", "1", "a", Cancel), "staff", TimeSpan.FromHours(1), Cancel);
+
+        Assert.NotNull(await people.FindAsync(session, "staff"));
+        Assert.Null(await people.FindAsync(session, "guests"));
+        Assert.Null(await database.PeopleOf(application with { Name = "other" }).FindAsync(session, "staff"));
+
+        // As one is that an older Slipway has begun.
+        await Postgres.RunAsync(address, "UPDATE slipway.session SET application = NULL, sign_in = NULL");
+        Assert.Null(await people.FindAsync(session, "staff"));
     }
 }

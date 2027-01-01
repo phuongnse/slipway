@@ -9,6 +9,7 @@ public sealed class ApplicationFolderTests : IDisposable
     private const string Companies = "pages/companies.json";
     private const string Officer = "roles/officer.json";
     private const string Office = "sites/office.json";
+    private const string Staff = "sign-ins/staff.json";
     private const string Label = """ "label": { "vi": "Tên", "en": "Name" } """;
 
     private static readonly Dictionary<string, string> _files = new()
@@ -17,6 +18,7 @@ public sealed class ApplicationFolderTests : IDisposable
         [Company] = Entity($$"""{ "name": "code", {{Label}}, "type": "text" }"""),
         [Companies] = $$"""{ {{Label}}, "content": [{ "show": "table", "of": "company" }] }""",
         [Officer] = """{ "records": [{ "entity": "company", "may": ["read"] }] }""",
+        [Staff] = $$"""{ {{Label}} }""",
         [Office] = Site("[\"companies\"]", "#453b8f"),
     };
 
@@ -131,7 +133,13 @@ public sealed class ApplicationFolderTests : IDisposable
         { Office, Site("[\"companies\"]", "purple"), ProblemCode.Value, "/theme/color" },
         // White on it has a contrast of 4.48, and 4.54 on the next darker gray.
         { Office, Site("[\"companies\"]", "#777777"), ProblemCode.Value, "/theme/color" },
-        { Office, $$"""{ {{Label}}, "pages": ["companies"], "theme": { } }""", ProblemCode.Missing, "/theme" },
+        { Office, $$"""{ {{Label}}, "signIn": "staff", "pages": ["companies"], "theme": { } }""", ProblemCode.Missing, "/theme" },
+        { Office, $$"""{ {{Label}}, "pages": ["companies"] }""", ProblemCode.Missing, "" },
+        { Office, $$"""{ {{Label}}, "signIn": "guests", "pages": ["companies"] }""", ProblemCode.Unknown, "/signIn" },
+        // No site uses it.
+        { "sign-ins/guests.json", $$"""{ {{Label}} }""", ProblemCode.Value, "" },
+        { Staff, "{ }", ProblemCode.Missing, "" },
+        { Staff, $$"""{ {{Label}}, "secret": "secret" }""", ProblemCode.Unknown, "/secret" },
         { "notes.txt", "Anything", ProblemCode.Unknown, "" },
         { "application/more.json", "{ }", ProblemCode.Unknown, "" },
         { "entities/Company Group.json", "{ }", ProblemCode.Unknown, "" },
@@ -155,7 +163,7 @@ public sealed class ApplicationFolderTests : IDisposable
                 }
                 """,
             [Companies] = """{ "label": { "vi": "Doanh nghiệp", "en": "Companies" }, "content": [{ "show": "table", "of": "company", "actions": ["create", "update"] }] }""",
-            [Office] = """{ "label": { "vi": "Văn phòng", "en": "Office" }, "pages": ["companies"] }""",
+            [Office] = """{ "label": { "vi": "Văn phòng", "en": "Office" }, "signIn": "staff", "pages": ["companies"] }""",
             [Officer] = """{ "records": [{ "entity": "company", "may": ["read", "create", "update"] }] }""",
         });
 
@@ -174,6 +182,7 @@ public sealed class ApplicationFolderTests : IDisposable
         var office = Assert.Single(application.Sites);
         Assert.Equal(("office", "Văn phòng"), (office.Key, office.Value.Label["vi"]));
         Assert.Equal(["companies"], office.Value.Pages);
+        Assert.Equal("Name", application.SignIns[office.Value.SignIn].Label["en"]);
         Assert.Equal([RecordAction.Read, RecordAction.Create, RecordAction.Update], Assert.Single(application.Roles["officer"].Records).May);
     }
 
@@ -359,7 +368,7 @@ public sealed class ApplicationFolderTests : IDisposable
     [Fact]
     public void What_need_not_be_said_is_left_out()
     {
-        var (application, problems) = Read(new(_files) { [Office] = $$"""{ {{Label}}, "pages": ["companies"] }""" });
+        var (application, problems) = Read(new(_files) { [Office] = $$"""{ {{Label}}, "signIn": "staff", "pages": ["companies"] }""" });
 
         Assert.Empty(problems);
         Assert.Null(application!.Sites["office"].Theme);
@@ -467,7 +476,7 @@ public sealed class ApplicationFolderTests : IDisposable
     public void A_folder_that_does_not_exist_is_a_problem() =>
         Assert.Equal(ProblemCode.Missing, Assert.Single(ApplicationFolder.Read(Path.Combine(_folder, "nowhere")).Problems).Code);
 
-    private static string Site(string pages, string color) => $$"""{ {{Label}}, "pages": {{pages}}, "theme": { "color": "{{color}}" } }""";
+    private static string Site(string pages, string color) => $$"""{ {{Label}}, "signIn": "staff", "pages": {{pages}}, "theme": { "color": "{{color}}" } }""";
 
     /// <summary>A company with a code that is required, a note that is not, and days, which are no text.</summary>
     private static string ShownBy(string fields) => $$"""

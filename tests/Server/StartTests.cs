@@ -31,7 +31,9 @@ public class StartTests
         var sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
         var database = await Postgres.NewDatabaseAsync();
 
-        await using var app = await SlipwayServer.BuildAsync(Installation.Settings(database, "http://127.0.0.1:1", sample));
+        // Some systems write the names of environment variables in capitals.
+        string[] settings = [.. Installation.Settings(database, "http://127.0.0.1:1", sample).Select(setting => setting.Replace("signIns:officers", "SIGNINS:OFFICERS", StringComparison.Ordinal))];
+        await using var app = await SlipwayServer.BuildAsync(settings);
         await app.StartAsync(TestContext.Current.CancellationToken);
     }
 
@@ -39,9 +41,14 @@ public class StartTests
     public async Task Every_setting_that_is_missing_is_told_at_once()
     {
         var (code, _, errors) = await Installation.RunAsync();
-
         Assert.Equal(1, code);
-        Assert.All(["--application", "--database", "--signIn:address", "--signIn:client", "signIn__secret"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
+        Assert.All(["--application", "--database"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
+
+        // Which sign-ins there are, only an application says.
+        var sample = Path.Combine(AppContext.BaseDirectory, "samples", "trade-permits");
+        (code, _, errors) = await Installation.RunAsync("--application", sample);
+        Assert.Equal(1, code);
+        Assert.All(["--database", "--signIns:officers:address", "--signIns:officers:client", "signIns__officers__secret"], setting => Assert.Contains(setting, errors, StringComparison.Ordinal));
     }
 
     [Fact]
@@ -61,6 +68,23 @@ public class StartTests
         var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => SlipwayServer.BuildAsync(Installation.Settings("Host=127.0.0.1;Port=1", address)));
 
         Assert.Contains(address, Assert.Single(refused.Problems).Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>A setting that is passed over in silence could be the one that keeps others out.</summary>
+    [Theory]
+    [InlineData("signIns:officers:require:hd", "example.com", "signIns:officers:require")]
+    [InlineData("signIns:officers:requires", "example.com", "signIns:officers:requires")]
+    [InlineData("signIns:officers:requires:hd", "", "signIns:officers:requires")]
+    [InlineData("signIns:guests:address", "https://example.com", "signIns:guests")]
+    // The name from before there could be several.
+    [InlineData("signIn:officers:requires:hd", "example.com", "signIn")]
+    public async Task A_setting_of_a_sign_in_that_says_nothing_is_told(string setting, string value, string told)
+    {
+        string[] settings = [.. Installation.Settings("Host=127.0.0.1;Port=1", "http://127.0.0.1:1"), $"--{setting}={value}"];
+
+        var refused = await Assert.ThrowsAsync<RefusedApplicationException>(() => SlipwayServer.BuildAsync(settings));
+
+        Assert.Contains($"setting {told}", Assert.Single(refused.Problems).Message, StringComparison.Ordinal);
     }
 
     [Fact(Timeout = 60_000)]

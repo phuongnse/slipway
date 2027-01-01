@@ -8,6 +8,14 @@ namespace Slipway.Server;
 /// </summary>
 internal static class Settings
 {
+    private const string AllSignIns = "signIns";
+    private const string Requires = "requires";
+
+    // What the settings of the one sign-in were under before there could be several.
+    private const string OneSignIn = "signIn";
+
+    private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires];
+
     public static Application? Application(IConfiguration settings, List<Problem> problems)
     {
         if (Text(settings, "application", "which application to run, such as --application samples/trade-permits", problems) is not { } folder)
@@ -23,18 +31,50 @@ internal static class Settings
     public static string? Database(IConfiguration settings, List<Problem> problems) =>
         Text(settings, "database", "which database keeps the records, such as --database \"Host=localhost;Username=slipway;Password=...\"", problems);
 
-    public static SignInSettings? SignIn(IConfiguration settings, List<Problem> problems)
+    /// <returns>What is said of each sign-in of the application, by its name.</returns>
+    public static IReadOnlyDictionary<string, SignInSettings> SignIns(IConfiguration settings, Application application, List<Problem> problems)
     {
-        var address = Text(settings, "signIn:address", "where people sign in, such as --signIn:address https://keycloak.example.com/realms/slipway", problems);
-        var client = Text(settings, "signIn:client", "as what Slipway is known there, such as --signIn:client slipway", problems);
-        var secret = Text(settings, "signIn:secret", "how Slipway proves that there, best in the environment variable signIn__secret", problems);
-        if (address is not null && !IsSafe(address))
+        foreach (var other in settings.GetSection(AllSignIns).GetChildren().Where(other => !application.SignIns.Keys.Contains(other.Key, StringComparer.OrdinalIgnoreCase)))
         {
-            problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting signIn:address is \"{address}\". It has to begin with https://. Only on this machine itself http:// will do."));
-            return null;
+            problems.Add(new Problem(ProblemCode.Unknown, "", "",
+                $"The setting {other.Path} is for a sign-in that the application does not have. It has: {string.Join(", ", application.SignIns.Keys.Order(StringComparer.Ordinal))}."));
         }
 
-        return address is null || client is null || secret is null ? null : new SignInSettings(new Uri(address), client, secret);
+        // Only the top has environment variables among its settings, so not every name there can be checked. This one can.
+        if (settings.GetSection(OneSignIn).GetChildren().Any())
+        {
+            problems.Add(new Problem(ProblemCode.Unknown, "", "", $"There is no setting {OneSignIn}. Those of a sign-in are under {AllSignIns} and its name, such as {AllSignIns}:officers:address."));
+        }
+
+        return application.SignIns.Keys.Select(name => (name, SignIn(settings, name, problems))).Where(one => one.Item2 is not null).ToDictionary(one => one.name, one => one.Item2!);
+    }
+
+    private static SignInSettings? SignIn(IConfiguration settings, string signIn, List<Problem> problems)
+    {
+        var name = $"{AllSignIns}:{signIn}";
+        var before = problems.Count;
+        var address = Text(settings, $"{name}:address", $"where people sign in for \"{signIn}\", such as --{name}:address https://keycloak.example.com/realms/slipway", problems);
+        var client = Text(settings, $"{name}:client", $"as what Slipway is known there, such as --{name}:client slipway", problems);
+        var secret = Text(settings, $"{name}:secret", $"how Slipway proves that there, best in the environment variable {AllSignIns}__{signIn}__secret", problems);
+        if (address is not null && !IsSafe(address))
+        {
+            problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting {name}:address is \"{address}\". It has to begin with https://. Only on this machine itself http:// will do."));
+        }
+
+        // One that is misspelt could be what keeps others out, so nothing is passed over.
+        foreach (var other in settings.GetSection(name).GetChildren().Where(other => !_ofSignIn.Contains(other.Key, StringComparer.OrdinalIgnoreCase)))
+        {
+            problems.Add(new Problem(ProblemCode.Unknown, "", "", $"There is no setting {other.Path}. A sign-in has: {string.Join(", ", _ofSignIn)}."));
+        }
+
+        var requires = settings.GetSection($"{name}:{Requires}");
+        var claims = requires.GetChildren().ToList();
+        if (requires.Value is not null || claims.Exists(claim => claim.Value is not { Length: > 0 }))
+        {
+            problems.Add(new Problem(ProblemCode.Value, "", "", $"The setting {name}:{Requires} names a claim and what it has to be, such as --{name}:{Requires}:hd example.com."));
+        }
+
+        return problems.Count > before ? null : new SignInSettings(new Uri(address!), client!, secret!, claims.ToDictionary(claim => claim.Key, claim => claim.Value!));
     }
 
     /// <summary>Who somebody is must not be read or changed on its way.</summary>
@@ -56,4 +96,5 @@ internal static class Settings
 /// <param name="Address">Where the program for signing in describes itself with OpenID Connect. For Keycloak it is the address of a realm.</param>
 /// <param name="Client">What it calls Slipway.</param>
 /// <param name="Secret">What Slipway proves with that it is this client.</param>
-internal sealed record SignInSettings(Uri Address, string Client, string Secret);
+/// <param name="Requires">What an account has to have to be let in, by the name of the claim that says it. Whoever vouches for everybody, as Google does, says so of each account.</param>
+internal sealed record SignInSettings(Uri Address, string Client, string Secret, IReadOnlyDictionary<string, string> Requires);

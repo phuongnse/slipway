@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authentication.Cookies;
+using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -13,13 +14,15 @@ internal sealed class Installation : IAsyncDisposable
 {
     private static readonly string _permits = PermitsFolder();
 
-    private readonly WebApplication _app;
+    private readonly string[] _args;
     private readonly string _database;
     private readonly string _application;
+    private WebApplication _app;
 
-    private Installation(WebApplication app, string database, string application)
+    private Installation(WebApplication app, string[] args, string database, string application)
     {
         _app = app;
+        _args = args;
         _database = database;
         _application = application;
     }
@@ -28,19 +31,40 @@ internal sealed class Installation : IAsyncDisposable
 
     public static string[] Settings(string database, string signIn, string? application = null) =>
         // Only warnings and errors: a failed test must not be lost among a line for every step of every request that the servers write.
-        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, "--signIn:address", signIn, "--signIn:client", "slipway", "--signIn:secret", "only-for-trying", "--Logging:LogLevel:Default", "Warning"];
+        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, .. SignIn("officers", signIn), "--Logging:LogLevel:Default", "Warning"];
 
-    public static async Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes)
+    /// <param name="address">Where people sign in.</param>
+    public static string[] SignIn(string name, string address) =>
+        [$"--signIns:{name}:address", address, $"--signIns:{name}:client", "slipway", $"--signIns:{name}:secret", "only-for-trying"];
+
+    public static Task<Installation> StartAsync(string? signIn = null, params (string File, string Content)[] changes) => StartAsync(signIn, [], changes);
+
+    /// <param name="settings">Those that it has beside the usual ones.</param>
+    public static async Task<Installation> StartAsync(string? signIn, string[] settings, params (string File, string Content)[] changes)
     {
         var application = changes.Length == 0 ? _permits : CopyWith(changes);
         var keycloak = signIn ?? await Keycloak.AddressAsync();
         var database = await Postgres.NewDatabaseAsync();
-        var app = await SlipwayServer.BuildAsync(Settings(database, keycloak, application));
-        await app.StartAsync(TestContext.Current.CancellationToken);
-        return new Installation(app, database, application);
+        string[] args = [.. Settings(database, keycloak, application), .. settings];
+        return new Installation(await ServeAsync(args), args, database, application);
     }
 
-    /// <returns>A browser in which somebody has signed in who has these roles, and no others.</returns>
+    /// <summary>Stops Slipway and starts it again on the same database, with these settings beside those that it had. Its address is another then.</summary>
+    public async Task RestartAsync(params string[] settings)
+    {
+        await _app.DisposeAsync();
+        _app = await ServeAsync([.. _args, .. settings]);
+    }
+
+    private static async Task<WebApplication> ServeAsync(string[] args)
+    {
+        var app = await SlipwayServer.BuildAsync(args);
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        return app;
+    }
+
+    /// <summary>Lets somebody sign in who has these roles, and no others.</summary>
+    /// <returns>Their browser.</returns>
     public async Task<Browser> SignedInAsync(string account, params string[] roles)
     {
         var browser = new Browser(Address);
@@ -55,10 +79,20 @@ internal sealed class Installation : IAsyncDisposable
     }
 
     private CookieAuthenticationOptions Sessions =>
-        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(CookieAuthenticationDefaults.AuthenticationScheme);
+        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("officers");
 
     /// <summary>Sessions are judged from now on as if so much time had passed.</summary>
     public void MoveOn(TimeSpan time) => Sessions.TimeProvider = new LaterClock(time);
+
+    /// <summary>From now on whoever vouches for the people of a sign-in names no address for signing out, as Google does.</summary>
+    public async Task OfferNoWayOutAsync(string signIn)
+    {
+        var provider = _app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get($"{signIn}:provider");
+        var configuration = await provider.ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
+        configuration.EndSessionEndpoint = null;
+        // Nor does Google take a request ahead of the browser, so what is asked of it stands in the address.
+        configuration.PushedAuthorizationRequestEndpoint = null;
+    }
 
     /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>
     public void CloseBrowsersThatAsk(string path)

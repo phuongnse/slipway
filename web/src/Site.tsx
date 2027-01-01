@@ -9,7 +9,7 @@ import type { PageView } from './server'
 import { useLoaded } from './useLoaded'
 import { useWords } from './words'
 
-/** Before the server has said how a site looks, and for somebody who has none. */
+/** Before the server has said how a site looks. */
 const plain = {
   label: 'Slipway',
   language: navigator.language.split('-')[0],
@@ -21,20 +21,21 @@ const plain = {
 
 /** One site as the server says that this person sees it, with one of its pages open. */
 export function Site({
-  application = '',
-  site = '',
+  application,
+  site,
   page,
   record,
   change,
 }: {
-  application?: string
-  site?: string
+  application: string
+  site: string
   page?: string
   /** The id of the one record that is open, or "new" for one that is to be added. */
   record?: string
   change: boolean
 }) {
-  const load = useCallback(async () => (site ? await loadSite(application, site) : plain), [application, site])
+  const api = `/api/${application}/${site}`
+  const load = useCallback(() => loadSite(api), [api])
   const { value = plain, problem, loading, again } = useLoaded(load)
   const { label, pages } = value
   const address = `/${application}/${site}`
@@ -57,7 +58,7 @@ export function Site({
         ) : open && record ? (
           <RecordPage
             part={open.content[0]!}
-            application={application}
+            api={api}
             site={label}
             timeZone={value.timeZone}
             address={`${address}/${open.name}`}
@@ -66,7 +67,7 @@ export function Site({
             change={change}
           />
         ) : open ? (
-          <Content page={open} application={application} site={address} />
+          <Content page={open} api={api} site={address} />
         ) : pages.length > 0 ? (
           <NoPage />
         ) : (
@@ -119,7 +120,7 @@ function Frame({
             )}
             <strong>{label}</strong>
           </Flex>
-          <form method="post" action="/sign-out">
+          <form method="post" action={`${address}/sign-out`}>
             <Button htmlType="submit">{words.signOut}</Button>
           </form>
         </Flex>
@@ -152,12 +153,12 @@ function Frame({
   )
 }
 
-const Content = ({ page, application, site }: { page: PageView; application: string; site: string }) => (
+const Content = ({ page, api, site }: { page: PageView; api: string; site: string }) => (
   <>
     <Typography.Title>{page.label}</Typography.Title>
     <Flex vertical gap="large">
       {page.content.map((table, index) => (
-        <RecordTable key={`${page.name}/${index}`} table={table} application={application} site={site} />
+        <RecordTable key={`${page.name}/${index}`} table={table} api={api} site={site} />
       ))}
     </Flex>
   </>

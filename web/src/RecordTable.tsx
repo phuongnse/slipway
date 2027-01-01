@@ -10,18 +10,18 @@ import { useWords } from './words'
 /** The records of one entity or some of them, a page at a time and in the order that the person chose, and what they may do with them. */
 export function RecordTable({
   table,
-  application,
+  api,
   site,
 }: {
   table: PartView
-  application: string
+  api: string
   /** The address of the site, below which is the page that the table opens. */
   site: string
 }) {
   const { entity, list, label, fields, columns, sortedBy, opens, mayCreate, mayUpdate } = table
   const words = useWords()
   const { message } = App.useApp()
-  const records = useMemo(() => recordsOf(application, entity, list), [application, entity, list])
+  const records = useMemo(() => recordsOf(api, entity, list), [api, entity, list])
   const [order, setOrder] = useState<Order>({ sort: sortedBy[0]!, descending: false })
   const [page, setPage] = useState(0)
   const { value, problem, loading, again } = useLoaded(
@@ -100,7 +100,7 @@ export function RecordTable({
         <RecordDialog
           part={table}
           records={records}
-          application={application}
+          api={api}
           record={open === 'new' ? undefined : open}
           close={() => setOpen(undefined)}
           saved={() => {

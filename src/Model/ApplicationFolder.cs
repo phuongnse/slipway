@@ -63,6 +63,7 @@ public static partial class ApplicationFolder
         private HashSet<string> _entities = [];
         private HashSet<string> _pages = [];
         private HashSet<string> _workflows = [];
+        private HashSet<string> _signIns = [];
 
         // Each entity whose file is right. What names a field of another would have a second problem for the same mistake.
         private Dictionary<string, Entity> _sound = [];
@@ -90,14 +91,16 @@ public static partial class ApplicationFolder
             _entities = NamesIn("entities/");
             _pages = NamesIn("pages/");
             _workflows = NamesIn("workflows/");
+            _signIns = NamesIn("sign-ins/");
             var entities = Files("entities/", Entity);
             _sound = entities.Where(entity => !Problems.Any(problem => problem.File == $"entities/{entity.Key}.json")).ToDictionary();
             var application = new Application(
-                name, _languages, timeZone, entities, Files("workflows/", Workflow), Files("pages/", Page), Files("roles/", Role), Files("sites/", Site));
+                name, _languages, timeZone, entities, Files("workflows/", Workflow), Files("pages/", Page), Files("roles/", Role),
+                Files("sign-ins/", file => file.Object(signIn => new SignIn(signIn.Required("label", Label, _noLabel)))), Files("sites/", Site));
             foreach (var file in files.Where(file => !IsKnown(file)))
             {
                 Problems.Add(new Problem(ProblemCode.Unknown, file, "",
-                    "An application has no such file. Beside application.json it has .json files in entities, workflows, pages, roles and sites, with names such as import-permit.json."));
+                    "An application has no such file. Beside application.json it has .json files in entities, workflows, pages, roles, sign-ins and sites, with names such as import-permit.json."));
             }
 
             foreach (var file in files.Where(file => FileName().Match(file).Groups["name"].Length > LongestName))
@@ -117,9 +120,18 @@ public static partial class ApplicationFolder
                 FindWrongPlacesOfWorkflows(application);
                 FindFieldsWithoutWorkflow(application);
                 FindRecordsNobodyCanAdd(application);
+                FindSignInsWithoutSite(application);
             }
 
             return application;
+        }
+
+        private void FindSignInsWithoutSite(Application application)
+        {
+            foreach (var name in application.SignIns.Keys.Except(application.Sites.Values.Select(site => site.SignIn)))
+            {
+                Problems.Add(new Problem(ProblemCode.Value, $"sign-ins/{name}.json", "", $"No site uses this. One does with \"signIn\": \"{name}\"."));
+            }
         }
 
         private void FindRecordsWithoutName(Application application)
@@ -355,7 +367,7 @@ public static partial class ApplicationFolder
             entity.Fields.Where(field => counts(field.Name)).Concat(entity.Rows.Where(rows => counts(rows.Name)).SelectMany(rows => rows.Fields)).Select(field => field.To).OfType<string>().Distinct();
 
         private static bool IsKnown(string file) =>
-            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "workflows/" or "pages/" or "roles/" or "sites/";
+            file == Settings || FileName().Match(file).Groups["folder"].Value is "entities/" or "workflows/" or "pages/" or "roles/" or "sign-ins/" or "sites/";
 
         private HashSet<string> NamesIn(string within) =>
             [.. files.Select(file => FileName().Match(file)).Where(match => match.Groups["folder"].Value == within).Select(match => match.Groups["name"].Value)];
@@ -931,6 +943,7 @@ public static partial class ApplicationFolder
 
         private Site Site(JsonPlace file) => file.Object(site => new Site(
             site.Required("label", Label, _noLabel),
+            site.Required("signIn", SignInOf, ""),
             site.Required("pages", pages => pages.Set(PageOf), []),
             site.Optional("theme", theme => theme.Object(looks => new Theme(looks.Required("color", Color, ""))), (Theme?)null)));
 
@@ -940,6 +953,17 @@ public static partial class ApplicationFolder
             if (name.Length > 0 && !_pages.Contains(name))
             {
                 place.Say(ProblemCode.Unknown, $"There is no page \"{name}\". It would be the file pages/{name}.json.");
+            }
+
+            return name;
+        }
+
+        private string SignInOf(JsonPlace place)
+        {
+            var name = place.Text();
+            if (name.Length > 0 && !_signIns.Contains(name))
+            {
+                place.Say(ProblemCode.Unknown, $"There is no sign-in \"{name}\". It would be the file sign-ins/{name}.json.");
             }
 
             return name;
@@ -1029,7 +1053,7 @@ public static partial class ApplicationFolder
 
     private static readonly IReadOnlyDictionary<string, string> _noLabel = new Dictionary<string, string>();
 
-    [GeneratedRegex(@"^(?<folder>([a-z]+/)?)(?<name>" + NameForm + @")\.json\z", RegexOptions.ExplicitCapture)]
+    [GeneratedRegex(@"^(?<folder>([a-z-]+/)?)(?<name>" + NameForm + @")\.json\z", RegexOptions.ExplicitCapture)]
     private static partial Regex FileName();
 
     [GeneratedRegex("^" + NameForm + @"\z")]

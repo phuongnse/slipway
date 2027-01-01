@@ -8,7 +8,7 @@ namespace Slipway.Tests.Server;
 /// <summary>Rows and pages of single records, as the browser asks for them.</summary>
 public sealed class RowsApiTests : IAsyncLifetime
 {
-    private const string Records = "/api/permits/records/permit";
+    private const string Records = "/api/permits/office/records/permit";
     private const string Page = "/permits/office/permit";
 
     private Installation _slipway = null!;
@@ -127,7 +127,7 @@ public sealed class RowsApiTests : IAsyncLifetime
     {
         using var person = await _slipway.SignedInAsync("programme-keeper", role);
 
-        var site = await person.Http.GetFromJsonAsync<JsonElement>("/api/permits/sites/office", Cancel);
+        var site = await person.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
 
         Assert.Equal("companies", Assert.Single(site.GetProperty("pages").EnumerateArray()).GetProperty("name").GetString());
         var page = Assert.Single(site.GetProperty("recordPages").EnumerateArray());
@@ -146,7 +146,7 @@ public sealed class RowsApiTests : IAsyncLifetime
     {
         using var stranger = await _slipway.SignedInAsync("programme-keeper");
 
-        var site = await stranger.Http.GetFromJsonAsync<JsonElement>("/api/permits/sites/office", Cancel);
+        var site = await stranger.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
 
         Assert.Equal(0, site.GetProperty("recordPages").GetArrayLength());
     }

@@ -13,8 +13,9 @@ public static class SlipwayServer
         var problems = new List<Problem>();
         var application = Settings.Application(builder.Configuration, problems);
         var address = Settings.Database(builder.Configuration, problems);
-        var signIn = Settings.SignIn(builder.Configuration, problems);
-        if (application is null || address is null || signIn is null)
+        // Which there have to be, only the application says.
+        var signIns = application is null ? null : Settings.SignIns(builder.Configuration, application, problems);
+        if (application is null || address is null || signIns is null || problems.Count > 0)
         {
             throw new RefusedApplicationException(problems);
         }
@@ -33,21 +34,20 @@ public static class SlipwayServer
         builder.Services.AddSingleton(application);
         builder.Services.AddSingleton(database.PeopleOf(application));
         builder.Services.AddSingleton(_ => database);
-        builder.Services.AddSignIn(signIn);
+        builder.Services.AddSignIns(application, signIns);
         builder.Services.AddAuthorization();
         builder.Services.AddApi();
 
         var app = builder.Build();
         // The services close only what they have handed out, so the database is asked for here.
         app.Services.GetRequiredService<Database>();
-        app.UsePolicy(signIn.Address);
+        app.UsePolicy();
         // Only what the page is made of. The page itself comes from the addresses below, which ask who somebody is.
         app.UseStaticFiles(new StaticFileOptions { FileProvider = new PhysicalFileProvider(Path.Combine(app.Environment.WebRootPath, "assets")), RequestPath = "/assets" });
         app.UseAuthentication();
         app.UseAuthorization();
         app.MapScreen(application);
-        app.MapPost("/sign-out", SignIn.LeaveAsync);
-        app.MapApi(application.Name);
+        app.MapApi(application);
         return app;
     }
 }

@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 /// <summary>Lists of what waits, as the browser is told of them and asks for them.</summary>
 public sealed class ListsApiTests : IAsyncLifetime
 {
-    private const string Papers = "/api/permits/records/paper";
+    private const string Papers = "/api/permits/office/records/paper";
 
     private Installation _slipway = null!;
 
@@ -31,7 +31,7 @@ public sealed class ListsApiTests : IAsyncLifetime
     {
         using var officer = await _slipway.SignedInAsync("officer", "officer");
 
-        var site = await officer.Http.GetFromJsonAsync<JsonElement>("/api/permits/sites/office", Cancel);
+        var site = await officer.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
 
         var tables = site.GetProperty("pages").EnumerateArray().Select(page => page.GetProperty("content")[0]).ToList();
         Assert.Equal(["to-propose/0", "to-decide/0", null, null], tables.Select(table => table.GetProperty("list").GetString()));
@@ -53,7 +53,7 @@ public sealed class ListsApiTests : IAsyncLifetime
     {
         using var officer = await _slipway.SignedInAsync("officer", "officer");
 
-        Assert.Equal(HttpStatusCode.NotFound, (await officer.Http.GetAsync($"/api/permits/records/{address}", Cancel)).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound, (await officer.Http.GetAsync($"/api/permits/office/records/{address}", Cancel)).StatusCode);
     }
 
     [Fact]

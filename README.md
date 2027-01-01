@@ -44,6 +44,30 @@ When you are done, `docker compose down` stops both and keeps the records, the p
 
 Which application, database and sign-in it uses stands in `src/Server/Properties/launchSettings.json`. That file is only for trying Slipway out. Elsewhere you say it when you start Slipway, and it tells you what is missing.
 
+## Where people sign in
+
+Slipway keeps no passwords. People sign in where they have an account already, such as Google Workspace, Microsoft Entra ID or a Keycloak of your own. It has to speak OpenID Connect.
+
+An application has a file for each way to sign in, in the folder `sign-ins`, and each site names the one that it uses. With a second file you can have a site for your staff and another for guests who sign in elsewhere. People then choose a site first.
+
+Where that is, you say when you start Slipway, under the name of the file. For `sign-ins/officers.json` and Google Workspace:
+
+| Setting | What it says |
+|---|---|
+| `signIns:officers:address` | Where people sign in: `https://accounts.google.com` |
+| `signIns:officers:client` | What Slipway is called there. You get this when you register Slipway with Google. |
+| `signIns:officers:secret` | What Slipway proves with that it is Slipway. You get it there too. |
+| `signIns:officers:requires:hd` | The domain that an account has to be of, such as `example.com` |
+
+**Do not leave out the last one with Google**, or everybody with a Google account can sign in. They could do nothing without a role, but they have no business there. `hd` is what Google calls the domain. Another provider can have another name for what you want to ask for. When you change what is asked for, everybody who came through that sign-in has to sign in again.
+
+When you register Slipway, you are asked which addresses people may be sent back to. Each is the address of Slipway with this after it:
+
+- `/signin-officers`, for after signing in.
+- `/signout-callback-officers`, for after signing out. Keycloak and Microsoft Entra ID need this one too. Google does not, since it cannot sign people out for Slipway.
+
+An environment variable has two underscores in place of each colon, such as `signIns__officers__secret`.
+
 ## Change something
 
 Read [AGENTS.md](AGENTS.md) first. It is short, and it is for people too.

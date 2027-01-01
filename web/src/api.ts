@@ -56,11 +56,12 @@ async function ask<T>(method: string, address: string, body?: object): Promise<T
   throw refused?.refusal ? new Failed(refused.refusal, refused.problems) : new Failed('other')
 }
 
-export const loadSite = (application: string, site: string) => ask<SiteView>('GET', `/api/${application}/sites/${site}`)
+/** A site as this person sees it. All that it needs lies below the same address. */
+export const loadSite = (site: string) => ask<SiteView>('GET', site)
 
-/** The records of one entity. With the name of a list, only those of that list are listed. */
-export function recordsOf(application: string, entity: string, list?: string | null) {
-  const address = `/api/${application}/records/${entity}`
+/** The records of one entity, asked for from a site. With the name of a list, only those of that list are listed. */
+export function recordsOf(site: string, entity: string, list?: string | null) {
+  const address = `${site}/records/${entity}`
   return {
     list: ({ sort, descending }: Order, page: number) =>
       ask<Listed>(
