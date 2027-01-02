@@ -158,7 +158,7 @@ public sealed class Records
     {
         var (all, right) = Allowed(person, RecordAction.Read, entity);
         await using var connection = await _source.OpenConnectionAsync(cancel);
-        var seen = (await OnRecordAsync(connection, person, entity, id, [right], cancel))[0];
+        var seen = (await OnRecordAsync(connection, person, entity, id, [right], cancel)).Rights[0];
         if (seen.IsNone)
         {
             throw new RefusedRecordException(Refusal.NotFound, []);
@@ -232,6 +232,19 @@ public sealed class Records
         return found;
     }
 
+    /// <returns>The record to which somebody belongs by the sign-in, or null when there is none that they may see.</returns>
+    public async Task<FoundRecord?> FindOwnAsync(Person person, CancellationToken cancel = default)
+    {
+        if (person.Belongs is not { Entity: var entity, Record: { } id } || _application.Entities[entity].ShownBy.Count == 0)
+        {
+            return null;
+        }
+
+        await using var command = Command(
+            $"SELECT {TextOf(entity, Own)} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2 AND {_rights.Of(person, RecordAction.Read, entity).Condition ?? "true"}", [person.Id, id]);
+        return await command.ExecuteScalarAsync(cancel) is string text ? new FoundRecord(id, text) : null;
+    }
+
     /// <exception cref="RefusedRecordException">No role allows it, or some values are wrong.</exception>
     public async Task<RecordVersion> CreateAsync(Person person, string entity, EnteredRecord entered, CancellationToken cancel = default)
     {
@@ -247,8 +260,8 @@ public sealed class Records
         if (!right.IsWhole)
         {
             // Nobody has to be kept from knowing that it is there, since they have just added it.
-            var on = (await OnRecordAsync(connection, person, entity, made.Id, [right], cancel))[0];
-            MustBeAllowed(on, isKnown: true, [.. values.Where(value => value.Value is not null).Select(value => value.Key), .. rows.Where(kind => kind.Value.Count > 0).Select(kind => kind.Key)]);
+            var on = (await OnRecordAsync(connection, person, entity, made.Id, [right], cancel)).Rights[0];
+            MustBeAllowed(on, Refusal.NotAllowed, [.. values.Where(value => value.Value is not null).Select(value => value.Key), .. rows.Where(kind => kind.Value.Count > 0).Select(kind => kind.Key)]);
         }
 
         await transaction.CommitAsync(cancel);
@@ -297,7 +310,7 @@ public sealed class Records
 
         // Before anything is said about the values, which could tell something of a record that they may not see.
         string[] replaced = [.. kinds.Select(kind => kind.Name)];
-        await MustBeAllowedAsync(person, right, entity, seen.Id, [.. fields.Select(field => field.Name), .. replaced], replaced, cancel);
+        await MustBeAllowedAsync(person, right, entity, seen, [.. fields.Select(field => field.Name), .. replaced], replaced, cancel);
         var (values, rows) = await CheckedAsync(person, entity, seen.Id, fields, kinds, entered, cancel);
         return await ChangeAsync(person, right, entity, seen, values, rows, null, cancel);
     }
@@ -316,7 +329,7 @@ public sealed class Records
             throw new RefusedRecordException(Refusal.NotAllowed, []);
         }
 
-        await MustBeAllowedAsync(person, right, entity, seen.Id, [], [], cancel);
+        await MustBeAllowedAsync(person, right, entity, seen, [], [], cancel);
 
         var asked = workflow.Asks.Select(ask => all.Fields.Single(field => field.Name == ask.Field) is var field && ask.Required ? field with { Required = true } : field).ToList();
         var (values, _) = await CheckedAsync(person, entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
@@ -358,9 +371,11 @@ public sealed class Records
             var answers = reader.FieldCount - questions.Columns.Count;
             var read = reading.Read(reader, answers);
             isKnown = !read.IsNone;
-            MustBeAllowed(allowing.Read(reader, answers), isKnown, workflow is null ? [.. values.Keys, .. rows.Keys] : []);
-            MustBeSeen(read, rows.Keys);
-            if (reader.GetInt64(1) != seen.Version)
+            var version = reader.GetInt64(1);
+            var why = WhyNot(isKnown, version, seen);
+            MustBeAllowed(allowing.Read(reader, answers), why, workflow is null ? [.. values.Keys, .. rows.Keys] : []);
+            MustBeSeen(read, why, rows.Keys);
+            if (version != seen.Version)
             {
                 throw new RefusedRecordException(Refusal.Changed, []);
             }
@@ -419,7 +434,7 @@ public sealed class Records
         if (workflow is null && !right.IsWhole)
         {
             // Whoever saw it before knows that it is there, also when the change would take it out of their sight.
-            MustBeAllowed((await OnRecordAsync(connection, person, entity, made.Id, [right], cancel))[0], isKnown, changes.Keys);
+            MustBeAllowed((await OnRecordAsync(connection, person, entity, made.Id, [right], cancel)).Rights[0], WhyNot(isKnown, made.Version, made), changes.Keys);
         }
 
         await transaction.CommitAsync(cancel);
@@ -605,50 +620,62 @@ public sealed class Records
     private (Entity Entity, Right Right) Allowed(Person person, RecordAction action, string entity) =>
         _rights.Of(person, action, entity) is { IsNone: false } right ? (_application.Entities[entity], right) : throw new RefusedRecordException(Refusal.NotAllowed, []);
 
-    /// <summary>Asks what some rights allow with one record.</summary>
+    /// <summary>Asks what some rights allow with one record, and which version it has now.</summary>
     /// <exception cref="RefusedRecordException">The record is gone.</exception>
-    private async Task<RightOnRecord[]> OnRecordAsync(NpgsqlConnection? connection, Person person, string entity, Guid id, Right[] rights, CancellationToken cancel)
+    private async Task<(long Version, RightOnRecord[] Rights)> OnRecordAsync(NpgsqlConnection? connection, Person person, string entity, Guid id, Right[] rights, CancellationToken cancel)
     {
         var questions = new Questions();
         var asked = rights.Select(right => right.AskIn(questions)).ToList();
-        await using var command = Command($"SELECT {string.Join(", ", questions.Columns.Prepend("1"))} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2", [person.Id, id], connection);
+        await using var command = Command($"SELECT {string.Join(", ", questions.Columns.Prepend($"{Own}.{Sql.Version}"))} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2", [person.Id, id], connection);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         await GoToRecordAsync(reader, cancel);
-        return [.. asked.Select(right => right.Read(reader, 1))];
+        return (reader.GetInt64(0), [.. asked.Select(right => right.Read(reader, 1))]);
     }
 
     /// <summary>Makes sure that a right is for a record as it is now, and that the person sees the rows that they replace.</summary>
+    /// <param name="seen">The record as the person saw it.</param>
     /// <param name="names">The fields and kinds of rows that it has to be about.</param>
     /// <param name="replaced">The kinds of rows of which all are to be replaced.</param>
     /// <exception cref="RefusedRecordException">It is not, they do not, or the record is gone.</exception>
-    private async Task MustBeAllowedAsync(Person person, Right right, string entity, Guid id, IReadOnlyList<string> names, string[] replaced, CancellationToken cancel)
+    private async Task MustBeAllowedAsync(Person person, Right right, string entity, RecordVersion seen, IReadOnlyList<string> names, string[] replaced, CancellationToken cancel)
     {
         var reading = _rights.Of(person, RecordAction.Read, entity);
         if (!right.IsWhole || (replaced.Length > 0 && !reading.IsWhole))
         {
-            var on = await OnRecordAsync(null, person, entity, id, [right, reading], cancel);
-            MustBeAllowed(on[0], !on[1].IsNone, names);
-            MustBeSeen(on[1], replaced);
+            var (version, on) = await OnRecordAsync(null, person, entity, seen.Id, [right, reading], cancel);
+            var why = WhyNot(!on[1].IsNone, version, seen);
+            MustBeAllowed(on[0], why, names);
+            MustBeSeen(on[1], why, replaced);
         }
     }
+
+    /// <summary>
+    /// Says why something is refused that no right allows with a record as it is now. When it has changed since the person
+    /// saw it, that is what they have to know: it may have been allowed until then.
+    /// </summary>
+    /// <param name="isKnown">Whether the person knows that the record is there. To others, any other reason would tell it.</param>
+    /// <param name="version">The one that it has now.</param>
+    private static Refusal WhyNot(bool isKnown, long version, RecordVersion seen) =>
+        !isKnown ? Refusal.NotFound : version != seen.Version ? Refusal.Changed : Refusal.NotAllowed;
 
     /// <summary>All rows of a kind are replaced together. Of one that somebody does not see, that would remove what they never saw.</summary>
     /// <param name="read">What they see of the record.</param>
+    /// <param name="why">What to say when they do not.</param>
     /// <exception cref="RefusedRecordException">They do not see one of these kinds.</exception>
-    private static void MustBeSeen(RightOnRecord read, IEnumerable<string> kinds)
+    private static void MustBeSeen(RightOnRecord read, Refusal why, IEnumerable<string> kinds)
     {
         if (!kinds.All(read.IsAbout))
         {
-            throw new RefusedRecordException(read.IsNone ? Refusal.NotFound : Refusal.NotAllowed, []);
+            throw new RefusedRecordException(why, []);
         }
     }
 
-    /// <param name="isKnown">Whether the person knows that the record is there. To others, that something is not allowed would tell it.</param>
-    private static void MustBeAllowed(RightOnRecord right, bool isKnown, IEnumerable<string> names)
+    /// <param name="why">What to say when it is not.</param>
+    private static void MustBeAllowed(RightOnRecord right, Refusal why, IEnumerable<string> names)
     {
         if (right.IsNone || !names.All(right.IsAbout))
         {
-            throw new RefusedRecordException(isKnown ? Refusal.NotAllowed : Refusal.NotFound, []);
+            throw new RefusedRecordException(why, []);
         }
     }
 

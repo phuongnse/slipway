@@ -30,11 +30,13 @@ dotnet run --project src/Server -- give programme-keeper programme-keeper
 
 The first word is the role and the second the person. Load the page again, and you can add your first programme, your first product and your first company. `take` takes the role away again, and `people` lists everybody with the roles that were given to them.
 
-The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: open Applications in the menu, press Add, and choose a company, a programme and the products by typing a part of their names. The first list in the menu has what waits to be assessed. On the page of an application they propose the permit, or refuse it. The lists of programmes, products and companies they may only look at.
+The button on the page signs you out. The second account is `officer`, with the password `officer`. Sign in and give it the role `officer` in the same way. Officers enter applications: open Applications in the menu, press Add, and choose a company, a programme and the products by typing a part of their names. The first list in the menu has what waits to be assessed. On the page of an application they propose the permit, ask for more, or refuse it. The lists of programmes, products and companies they may only look at.
 
 Who proposed a permit cannot issue it. To be the second officer, give `programme-keeper` the role `officer` too, and sign in with that account: the second list has the application, and on its page you can issue the permit, or send the application back with a reason.
 
-Companies have a site of their own, with accounts of their own: `first-company` and `second-company`, each with its name as the password. Go to http://localhost:5080 again, choose the companies, and sign in as `first-company`. Slipway says that the company `DN-0001` is not there yet. Add a company with this code as `programme-keeper` and load the page again. Whoever comes from it now sees its applications, how far each one is, and why one was refused. Nobody had to give them a role. The code of the second company is `DN-0002`.
+Companies have a site of their own, with accounts of their own: `first-company` and `second-company`, each with its name as the password. Go to http://localhost:5080 again, choose the companies, and sign in as `first-company`. Slipway says that the company `DN-0001` is not there yet. Add a company with this code as `programme-keeper` and load the page again. Whoever comes from it can now enter applications for it, and sees how far each one is, why one was refused, and its permits. Nobody had to give them a role. The code of the second company is `DN-0002`.
+
+A company cannot change an application that it has submitted. When something is missing, the officer who assesses it presses "Ask for more" and says what. The company then changes the application and submits it again.
 
 The page speaks Vietnamese or English, as your browser asks.
 
@@ -83,6 +85,8 @@ A sign-in can also say from which company somebody is, or to which other record 
 ```
 
 The setting `signIns:companies:claims:company` says where the code stands in an account, such as `company_code`. It has to be in the ID token, and an account that has none there, or more than one, is not let in. Slipway reads it only when somebody signs in, so a code that is changed there, or an account that is closed, counts from the next sign-in, at the latest after 12 hours.
+
+A role can let people add only records of their own company, as `roles/applicant.json` does. The form for a new record then has that company in it already.
 
 **Make sure that people cannot change the code in their own account.** Whoever could would see what belongs to any company.
 

@@ -14,8 +14,9 @@ export type Known = ListedRecord & Partial<Pick<ShownRecord, 'rows'>>
 
 type Note = { name: Path; errors: string[]; warnings: string[] }
 
+/** @param values Those of a record that is there. A new one has what its form begins with. */
 const textsIn = (fields: FieldView[], values: ShownRow['values'] | undefined) =>
-  Object.fromEntries(fields.map(({ name }) => [name, values?.[name] ?? '']))
+  Object.fromEntries(fields.map(({ name, begins }) => [name, (values ? values[name] : begins?.id) ?? '']))
 
 /**
  * What the form asks for, which for a new record can be something else than for one that is there. Of one that is there,
@@ -40,12 +41,16 @@ const entryOf = (part: PartView, record?: Known): Entry => ({
 })
 
 /** What people see of the records that this one and its rows refer to, by their id. */
-const namesIn = (record?: Known): Shared['texts'] =>
+const namesIn = (record: Known): Shared['texts'] =>
   Object.fromEntries(
-    (record ? [record, ...Object.values(record.rows ?? {}).flat()] : []).flatMap(({ values, references }) =>
+    [record, ...Object.values(record.rows ?? {}).flat()].flatMap(({ values, references }) =>
       Object.entries(references).map(([field, text]) => [values[field] ?? '', text ?? '']),
     ),
   )
+
+/** What people see of the records with which the form for a new one begins. */
+const namesAtFirst = ({ fields }: PartView): Shared['texts'] =>
+  Object.fromEntries(fields.flatMap(({ begins }) => (begins ? [[begins.id, begins.text]] : [])))
 
 /** Whether the rows of one kind are still those that the record has. */
 const areAsThere = ({ fields }: RowsView, entered: RowEntry[], there: ShownRow[] = []) =>
@@ -98,7 +103,7 @@ export function RecordForm({
   // The record as this form knows it, which changes when somebody else saved it meanwhile.
   const [known, setKnown] = useState(record)
   const { fields, rows: kinds } = asked(part, known)
-  const [texts, setTexts] = useState(() => namesIn(record))
+  const [texts, setTexts] = useState(() => (record ? namesIn(record) : namesAtFirst(part)))
   const [problem, setProblem] = useState<Failed>()
   const [firstWrong, setFirstWrong] = useState<Path>()
   useEffect(() => {

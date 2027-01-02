@@ -1,5 +1,5 @@
 {
   "label": { "vi": "Doanh nghiệp", "en": "Companies" },
   "signIn": "companies",
-  "pages": ["applications"]
+  "pages": ["applications", "permits"]
 }
