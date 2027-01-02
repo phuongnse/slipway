@@ -39,7 +39,7 @@ internal static class Api
         api.MapGet("", async ([FromServices] Application application, [FromServices] Records records, ClaimsPrincipal person, HttpRequest request, CancellationToken cancel) =>
         {
             var who = SignIn.PersonOf(person);
-            return TypedResults.Ok(SiteView.Of(application, application.Sites[site], who, BrowserLanguage.Of(request, application), await records.FindOwnAsync(who, cancel)));
+            return TypedResults.Ok(SiteView.Of(records.Release, application, application.Sites[site], who, BrowserLanguage.Of(request, application), await records.FindOwnAsync(who, cancel)));
         });
         api.MapRecords();
     }

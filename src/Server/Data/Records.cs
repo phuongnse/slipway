@@ -11,7 +11,8 @@ namespace Slipway.Server.Data;
 /// <summary>
 /// The records of an application. This is the one way to them, and all that it does is done for a person: it asks what
 /// their roles allow before anything else, and keeps who changed what. A record that they may not see is for them as if
-/// it were not there.
+/// it were not there. All of it is done by one release, and when there is a newer one, an <see cref="OldReleaseException"/>
+/// says so and nothing is done.
 /// </summary>
 public sealed class Records
 {
@@ -31,7 +32,7 @@ public sealed class Records
     private static readonly string[] _keys = [Sql.Id, Sql.Version];
 
     private readonly Application _application;
-    private readonly NpgsqlDataSource _source;
+    private readonly DataOfRelease _data;
     private readonly Sql _sql;
     private readonly Orders _orders;
     private readonly Rights _rights;
@@ -40,21 +41,27 @@ public sealed class Records
 
     /// <param name="language">What PostgreSQL calls the order of texts.</param>
     /// <param name="unique">The field behind each unique rule, by the name that the rule has in the database.</param>
-    internal Records(Application application, NpgsqlDataSource source, Sql sql, Orders orders, string language, IReadOnlyDictionary<string, string> unique)
+    internal Records(Application application, DataOfRelease data, Sql sql, Orders orders, string language, IReadOnlyDictionary<string, string> unique)
     {
         _application = application;
         _sql = sql;
         _orders = orders;
         _rights = new Rights(application, sql);
         _language = language;
-        _source = source;
+        _data = data;
         _unique = unique;
     }
+
+    /// <summary>The number of the release by which all of this is done, or 0 when it is none.</summary>
+    public int Release => _data.Release;
 
     /// <param name="page">Which page, from 0.</param>
     /// <param name="only">The condition for a record to be in the list, or null when all are.</param>
     /// <exception cref="RefusedRecordException">No role allows it, or the entity does not say that its records can be sorted by this.</exception>
-    public async Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, Expression? only = null, CancellationToken cancel = default)
+    public Task<RecordPage> ListAsync(Person person, string entity, RecordOrder order = default, int page = 0, Expression? only = null, CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => ListAsync(connection, person, entity, order, page, only, cancel), cancel);
+
+    private async Task<RecordPage> ListAsync(NpgsqlConnection connection, Person person, string entity, RecordOrder order, int page, Expression? only, CancellationToken cancel)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(page);
         var ((_, fields, _, sortedBy, _, updateWhen), right) = Allowed(person, RecordAction.Read, entity);
@@ -77,7 +84,7 @@ public sealed class Records
         object?[] asking = [person.Id];
         var questions = new Questions();
         var (reading, updating) = (right.AskIn(questions), _rights.Of(person, RecordAction.Update, entity).AskIn(questions));
-        await using var batch = _source.CreateBatch();
+        await using var batch = new NpgsqlBatch(connection);
         batch.BatchCommands.Add(Part($"SELECT count(*) FROM {_sql.Table(entity)} {Own}{where}", asking));
         batch.BatchCommands.Add(Part(
             $"""
@@ -107,14 +114,16 @@ public sealed class Records
 
     /// <summary>Finds one record with its rows.</summary>
     /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
-    public async Task<FullRecord> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default)
+    public Task<FullRecord> FindAsync(Person person, string entity, Guid id, CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => FindAsync(connection, person, entity, id, cancel), cancel);
+
+    private async Task<FullRecord> FindAsync(NpgsqlConnection connection, Person person, string entity, Guid id, CancellationToken cancel)
     {
         var ((_, fields, shownBy, _, kinds, updateWhen), right) = Allowed(person, RecordAction.Read, entity);
         var questions = new Questions();
         var (reading, updating) = (right.AskIn(questions), _rights.Of(person, RecordAction.Update, entity).AskIn(questions));
         var workflows = _application.Workflows.Where(workflow => workflow.Value.Record == entity)
             .Select(workflow => (workflow.Key, workflow.Value.Requires, Right: _rights.Of(person, RecordAction.Read, entity, workflow: workflow.Key).AskIn(questions))).ToList();
-        await using var connection = await _source.OpenConnectionAsync(cancel);
 
         // All that it reads is as it was at one moment, so the rows are those of this version.
         await using var transaction = await connection.BeginTransactionAsync(IsolationLevel.RepeatableRead, cancel);
@@ -154,10 +163,12 @@ public sealed class Records
     /// </summary>
     /// <param name="page">Which page, from 0.</param>
     /// <exception cref="RefusedRecordException">No role allows it, or the record is gone.</exception>
-    public async Task<HistoryPage> HistoryAsync(Person person, string entity, Guid id, int page = 0, CancellationToken cancel = default)
+    public Task<HistoryPage> HistoryAsync(Person person, string entity, Guid id, int page = 0, CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => HistoryAsync(connection, person, entity, id, page, cancel), cancel);
+
+    private async Task<HistoryPage> HistoryAsync(NpgsqlConnection connection, Person person, string entity, Guid id, int page, CancellationToken cancel)
     {
         var (all, right) = Allowed(person, RecordAction.Read, entity);
-        await using var connection = await _source.OpenConnectionAsync(cancel);
         var seen = (await OnRecordAsync(connection, person, entity, id, [right], cancel)).Rights[0];
         if (seen.IsNone)
         {
@@ -200,7 +211,10 @@ public sealed class Records
     /// <param name="search">Words, or parts of them, that all have to be there. None finds every record.</param>
     /// <returns>The first ones, in the order of what people see.</returns>
     /// <exception cref="RefusedRecordException">No role allows it, or no record refers to one of these.</exception>
-    public async Task<IReadOnlyList<FoundRecord>> SearchAsync(Person person, string entity, string search, CancellationToken cancel = default)
+    public Task<IReadOnlyList<FoundRecord>> SearchAsync(Person person, string entity, string search, CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => SearchAsync(connection, person, entity, search, cancel), cancel);
+
+    private async Task<IReadOnlyList<FoundRecord>> SearchAsync(NpgsqlConnection connection, Person person, string entity, string search, CancellationToken cancel)
     {
         var ((_, _, shownBy, _, _, _), right) = Allowed(person, RecordAction.Read, entity);
         if (shownBy.Count == 0)
@@ -221,7 +235,7 @@ public sealed class Records
             $"""
             SELECT {Own}.{Sql.Id}, {text} FROM {_sql.Table(entity)} {Own} WHERE {text} COLLATE "{_language}" ILIKE ALL ($2) AND {right.Condition ?? "true"}
             ORDER BY {_orders.OfShown(entity)} LIMIT {MostFound}
-            """, [person.Id, words]);
+            """, [person.Id, words], connection);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         var found = new List<FoundRecord>();
         while (await reader.ReadAsync(cancel))
@@ -233,7 +247,10 @@ public sealed class Records
     }
 
     /// <returns>The record to which somebody belongs by the sign-in, or null when there is none that they may see.</returns>
-    public async Task<FoundRecord?> FindOwnAsync(Person person, CancellationToken cancel = default)
+    public Task<FoundRecord?> FindOwnAsync(Person person, CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => FindOwnAsync(connection, person, cancel), cancel);
+
+    private async Task<FoundRecord?> FindOwnAsync(NpgsqlConnection connection, Person person, CancellationToken cancel)
     {
         if (person.Belongs is not { Entity: var entity, Record: { } id } || _application.Entities[entity].ShownBy.Count == 0)
         {
@@ -241,19 +258,20 @@ public sealed class Records
         }
 
         await using var command = Command(
-            $"SELECT {TextOf(entity, Own)} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2 AND {_rights.Of(person, RecordAction.Read, entity).Condition ?? "true"}", [person.Id, id]);
+            $"SELECT {TextOf(entity, Own)} FROM {_sql.Table(entity)} {Own} WHERE {Own}.{Sql.Id} = $2 AND {_rights.Of(person, RecordAction.Read, entity).Condition ?? "true"}", [person.Id, id], connection);
         return await command.ExecuteScalarAsync(cancel) is string text ? new FoundRecord(id, text) : null;
     }
 
     /// <exception cref="RefusedRecordException">No role allows it, or some values are wrong.</exception>
-    public async Task<RecordVersion> CreateAsync(Person person, string entity, EnteredRecord entered, CancellationToken cancel = default)
+    public Task<RecordVersion> CreateAsync(Person person, string entity, EnteredRecord entered, CancellationToken cancel = default) =>
+        _data.WriteAsync(connection => CreateAsync(connection, person, entity, entered, cancel), cancel);
+
+    private async Task<RecordVersion> CreateAsync(NpgsqlConnection connection, Person person, string entity, EnteredRecord entered, CancellationToken cancel)
     {
         var made = new RecordVersion(Guid.CreateVersion7(), 1);
         var ((_, fields, _, _, kinds, _), right) = Allowed(person, RecordAction.Create, entity);
         var (values, rows) = await CheckedAsync(
-            person, entity, made.Id, [.. fields.Where(field => field.IsEntered && right.IsEverAbout(field.Name))], [.. kinds.Where(kind => right.IsEverAbout(kind.Name))], entered, cancel);
-        await using var connection = await _source.OpenConnectionAsync(cancel);
-        await using var transaction = await connection.BeginTransactionAsync(cancel);
+            connection, person, entity, made.Id, [.. fields.Where(field => field.IsEntered && right.IsEverAbout(field.Name))], [.. kinds.Where(kind => right.IsEverAbout(kind.Name))], entered, cancel);
         await using var batch = new NpgsqlBatch(connection);
         await AddRecordAsync(batch, person, entity, made, values, rows, null, cancel);
         await WriteAsync(batch, entity, values.Keys, cancel);
@@ -264,7 +282,6 @@ public sealed class Records
             MustBeAllowed(on, Refusal.NotAllowed, [.. values.Where(value => value.Value is not null).Select(value => value.Key), .. rows.Where(kind => kind.Value.Count > 0).Select(kind => kind.Key)]);
         }
 
-        await transaction.CommitAsync(cancel);
         return made;
     }
 
@@ -302,7 +319,10 @@ public sealed class Records
     /// <param name="entered">Only the fields that are to change, and only the kinds of rows. Of such a kind it has all rows, and one that it leaves out is removed.</param>
     /// <returns>The version that the record has now, which is the one that was seen when every value is as it was.</returns>
     /// <exception cref="RefusedRecordException">No role allows it, some values are wrong, or the record is gone, has changed or cannot be updated now.</exception>
-    public async Task<RecordVersion> UpdateAsync(Person person, string entity, RecordVersion seen, EnteredRecord entered, CancellationToken cancel = default)
+    public Task<RecordVersion> UpdateAsync(Person person, string entity, RecordVersion seen, EnteredRecord entered, CancellationToken cancel = default) =>
+        _data.WriteAsync(connection => UpdateAsync(connection, person, entity, seen, entered, cancel), cancel);
+
+    private async Task<RecordVersion> UpdateAsync(NpgsqlConnection connection, Person person, string entity, RecordVersion seen, EnteredRecord entered, CancellationToken cancel)
     {
         var (all, right) = Allowed(person, RecordAction.Update, entity);
         var fields = all.Fields.Where(field => field.IsEntered && right.IsEverAbout(field.Name) && entered.Values.ContainsKey(field.Name)).ToList();
@@ -310,17 +330,21 @@ public sealed class Records
 
         // Before anything is said about the values, which could tell something of a record that they may not see.
         string[] replaced = [.. kinds.Select(kind => kind.Name)];
-        await MustBeAllowedAsync(person, right, entity, seen, [.. fields.Select(field => field.Name), .. replaced], replaced, cancel);
-        var (values, rows) = await CheckedAsync(person, entity, seen.Id, fields, kinds, entered, cancel);
-        return await ChangeAsync(person, right, entity, seen, values, rows, null, cancel);
+        await MustBeAllowedAsync(connection, person, right, entity, seen, [.. fields.Select(field => field.Name), .. replaced], replaced, cancel);
+        var (values, rows) = await CheckedAsync(connection, person, entity, seen.Id, fields, kinds, entered, cancel);
+        return await ChangeAsync(connection, person, right, entity, seen, values, rows, null, cancel);
     }
 
     /// <summary>Lets a record take the step that a workflow describes.</summary>
     /// <param name="seen">The record as the person saw it. When it has changed since, nothing is written. So nobody runs it twice by mistake.</param>
     /// <param name="entered">What was entered for the fields that the workflow asks for. One that is not in it is empty.</param>
     /// <exception cref="RefusedRecordException">No role allows it, some values are wrong, or the record is gone, has changed or is not ready for it.</exception>
-    public async Task<RecordVersion> RunAsync(
-        Person person, string entity, RecordVersion seen, string name, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default)
+    public Task<RecordVersion> RunAsync(
+        Person person, string entity, RecordVersion seen, string name, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel = default) =>
+        _data.WriteAsync(connection => RunAsync(connection, person, entity, seen, name, entered, cancel), cancel);
+
+    private async Task<RecordVersion> RunAsync(
+        NpgsqlConnection connection, Person person, string entity, RecordVersion seen, string name, IReadOnlyDictionary<string, string?> entered, CancellationToken cancel)
     {
         var (all, _) = Allowed(person, RecordAction.Read, entity);
         var right = _rights.Of(person, RecordAction.Read, entity, workflow: name);
@@ -329,11 +353,11 @@ public sealed class Records
             throw new RefusedRecordException(Refusal.NotAllowed, []);
         }
 
-        await MustBeAllowedAsync(person, right, entity, seen, [], [], cancel);
+        await MustBeAllowedAsync(connection, person, right, entity, seen, [], [], cancel);
 
         var asked = workflow.Asks.Select(ask => all.Fields.Single(field => field.Name == ask.Field) is var field && ask.Required ? field with { Required = true } : field).ToList();
-        var (values, _) = await CheckedAsync(person, entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
-        return await ChangeAsync(person, right, entity, seen, values, [], name, cancel);
+        var (values, _) = await CheckedAsync(connection, person, entity, seen.Id, asked, [], new EnteredRecord(entered, new Dictionary<string, IReadOnlyList<EnteredRow>>()), cancel);
+        return await ChangeAsync(connection, person, right, entity, seen, values, [], name, cancel);
     }
 
     /// <summary>Changes a record after everything about the change itself was found right.</summary>
@@ -342,6 +366,7 @@ public sealed class Records
     /// <param name="rows">All rows of each kind that is to change.</param>
     /// <param name="name">The workflow that changes it, or null when somebody updates it. That one was run is kept also when every value is as it was.</param>
     private async Task<RecordVersion> ChangeAsync(
+        NpgsqlConnection connection,
         Person person,
         Right right,
         string entity,
@@ -353,8 +378,6 @@ public sealed class Records
     {
         var (_, fields, _, _, kinds, updateWhen) = _application.Entities[entity];
         var workflow = name is null ? null : _application.Workflows[name];
-        await using var connection = await _source.OpenConnectionAsync(cancel);
-        await using var transaction = await connection.BeginTransactionAsync(cancel);
 
         // Nobody else can change it or its rows from here on, so what is read now is what the change replaces. Others can
         // still refer to it, which FOR UPDATE would not let them, except while a unique value of it is being written.
@@ -437,7 +460,6 @@ public sealed class Records
             MustBeAllowed((await OnRecordAsync(connection, person, entity, made.Id, [right], cancel)).Rights[0], WhyNot(isKnown, made.Version, made), changes.Keys);
         }
 
-        await transaction.CommitAsync(cancel);
         return made;
     }
 
@@ -622,7 +644,7 @@ public sealed class Records
 
     /// <summary>Asks what some rights allow with one record, and which version it has now.</summary>
     /// <exception cref="RefusedRecordException">The record is gone.</exception>
-    private async Task<(long Version, RightOnRecord[] Rights)> OnRecordAsync(NpgsqlConnection? connection, Person person, string entity, Guid id, Right[] rights, CancellationToken cancel)
+    private async Task<(long Version, RightOnRecord[] Rights)> OnRecordAsync(NpgsqlConnection connection, Person person, string entity, Guid id, Right[] rights, CancellationToken cancel)
     {
         var questions = new Questions();
         var asked = rights.Select(right => right.AskIn(questions)).ToList();
@@ -637,12 +659,12 @@ public sealed class Records
     /// <param name="names">The fields and kinds of rows that it has to be about.</param>
     /// <param name="replaced">The kinds of rows of which all are to be replaced.</param>
     /// <exception cref="RefusedRecordException">It is not, they do not, or the record is gone.</exception>
-    private async Task MustBeAllowedAsync(Person person, Right right, string entity, RecordVersion seen, IReadOnlyList<string> names, string[] replaced, CancellationToken cancel)
+    private async Task MustBeAllowedAsync(NpgsqlConnection connection, Person person, Right right, string entity, RecordVersion seen, IReadOnlyList<string> names, string[] replaced, CancellationToken cancel)
     {
         var reading = _rights.Of(person, RecordAction.Read, entity);
         if (!right.IsWhole || (replaced.Length > 0 && !reading.IsWhole))
         {
-            var (version, on) = await OnRecordAsync(null, person, entity, seen.Id, [right, reading], cancel);
+            var (version, on) = await OnRecordAsync(connection, person, entity, seen.Id, [right, reading], cancel);
             var why = WhyNot(!on[1].IsNone, version, seen);
             MustBeAllowed(on[0], why, names);
             MustBeSeen(on[1], why, replaced);
@@ -682,14 +704,14 @@ public sealed class Records
     /// <param name="id">The record that it is for.</param>
     /// <returns>What the database is to keep for each field, and for each row of each kind.</returns>
     private async Task<(Dictionary<string, object?> Values, Dictionary<string, CheckedRows> Rows)> CheckedAsync(
-        Person person, string entity, Guid id, IReadOnlyList<Field> fields, IReadOnlyList<RowKind> kinds, EnteredRecord entered, CancellationToken cancel)
+        NpgsqlConnection connection, Person person, string entity, Guid id, IReadOnlyList<Field> fields, IReadOnlyList<RowKind> kinds, EnteredRecord entered, CancellationToken cancel)
     {
         var (values, problems) = Entry.Read(fields, entered.Values);
 
         // Asked here too, so that a value that is taken is told together with all else that is wrong.
         foreach (var field in fields.Where(field => field.Unique && values[field.Name] is not null))
         {
-            await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} <> $2", [values[field.Name], id]);
+            await using var command = Command($"SELECT 1 FROM {_sql.Table(entity)} WHERE {Sql.Column(field.Name)} = $1 AND {Sql.Id} <> $2", [values[field.Name], id], connection);
             if (await command.ExecuteScalarAsync(cancel) is not null)
             {
                 problems.Add(new FieldProblem(field.Name, FieldProblemCode.Taken));
@@ -715,7 +737,7 @@ public sealed class Records
         {
             var there = new HashSet<Guid>();
             var condition = _rights.Of(person, RecordAction.Read, group.Key).Condition ?? "true";
-            await using var command = Command($"SELECT {Own}.{Sql.Id} FROM {_sql.Table(group.Key)} {Own} WHERE {Own}.{Sql.Id} = ANY ($2) AND {condition}", [person.Id, group.Select(reference => (Guid)reference.Value!).Distinct().ToArray()]);
+            await using var command = Command($"SELECT {Own}.{Sql.Id} FROM {_sql.Table(group.Key)} {Own} WHERE {Own}.{Sql.Id} = ANY ($2) AND {condition}", [person.Id, group.Select(reference => (Guid)reference.Value!).Distinct().ToArray()], connection);
             await using var reader = await command.ExecuteReaderAsync(cancel);
             while (await reader.ReadAsync(cancel))
             {
@@ -725,10 +747,9 @@ public sealed class Records
             unseen.AddRange(group.Select(reference => (reference.Field, Value: (Guid)reference.Value!, reference.Row)).Where(reference => !there.Contains(reference.Value)));
         }
 
-        // Asked only now, so that no request holds one connection while it waits for another.
         foreach (var group in unseen.GroupBy(reference => reference.Row?.Of))
         {
-            var already = await ReferredAsync(entity, group.Key, id, [.. group.Select(reference => reference.Field).Distinct()], cancel);
+            var already = await ReferredAsync(connection, entity, group.Key, id, [.. group.Select(reference => reference.Field).Distinct()], cancel);
             problems.AddRange(group
                 .Where(reference => !already.Contains((reference.Row is { } row ? entered.Rows[row.Of][row.Index].Id ?? Guid.Empty : id, reference.Field.Name, reference.Value)))
                 .Select(reference => new FieldProblem(reference.Field.Name, FieldProblemCode.NotARecord, reference.Row)));
@@ -743,10 +764,10 @@ public sealed class Records
     /// </summary>
     /// <param name="kind">The rows, or null for the record itself.</param>
     /// <returns>Each time the id of the record or of the row, the field, and what it refers to there.</returns>
-    private async Task<HashSet<(Guid At, string Field, Guid Value)>> ReferredAsync(string entity, string? kind, Guid record, List<Field> fields, CancellationToken cancel)
+    private async Task<HashSet<(Guid At, string Field, Guid Value)>> ReferredAsync(NpgsqlConnection connection, string entity, string? kind, Guid record, List<Field> fields, CancellationToken cancel)
     {
         var (table, key) = kind is null ? (entity, Sql.Id) : (Sql.RowsOf(entity, kind), Sql.Record);
-        await using var command = Command($"SELECT {string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Id))} FROM {_sql.Table(table)} WHERE {key} = $1", [record]);
+        await using var command = Command($"SELECT {string.Join(", ", fields.Select(field => Sql.Column(field.Name)).Prepend(Sql.Id))} FROM {_sql.Table(table)} WHERE {key} = $1", [record], connection);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         var referred = new HashSet<(Guid, string, Guid)>();
         while (await reader.ReadAsync(cancel))
@@ -798,10 +819,9 @@ public sealed class Records
         return command;
     }
 
-    /// <param name="connection">The one whose transaction it belongs to, if there is one.</param>
-    private NpgsqlCommand Command(string sql, IEnumerable<object?> values, NpgsqlConnection? connection = null)
+    private static NpgsqlCommand Command(string sql, IEnumerable<object?> values, NpgsqlConnection connection)
     {
-        var command = connection is null ? _source.CreateCommand(sql) : new NpgsqlCommand(sql, connection);
+        var command = new NpgsqlCommand(sql, connection);
         Add(command.Parameters, values);
         return command;
     }

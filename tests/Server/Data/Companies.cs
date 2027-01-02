@@ -21,6 +21,8 @@ internal static class Companies
     public static async Task<Records> FitAsync(this Database database, Application application, CancellationToken cancel = default) =>
         (await database.FitAsync(application.Name, _ => application, cancel)).Records;
 
+    public static People PeopleOf(this Database database, Application application) => database.PeopleOf(application, 0);
+
     /// <summary>Where the records of an entity lie, for a test that reaches around Slipway.</summary>
     public static string Table(string entity) => $"\"app-companies\".\"{entity}\"";
 

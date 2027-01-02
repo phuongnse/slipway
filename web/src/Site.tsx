@@ -11,6 +11,7 @@ import { useWords } from './words'
 
 /** Before the server has said how a site looks. */
 const plain = {
+  release: 0,
   label: 'Slipway',
   language: navigator.language.split('-')[0],
   timeZone: 'UTC',

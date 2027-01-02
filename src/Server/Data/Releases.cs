@@ -19,6 +19,9 @@ public sealed class Releases
             application text, number integer, at timestamptz NOT NULL DEFAULT now(), files jsonb NOT NULL, PRIMARY KEY (application, number))
         """;
 
+    /// <summary>Asks for the number of the newest release of an application, which is 0 when there is none. It takes one look into the key of the table.</summary>
+    internal const string NewestNumber = "SELECT coalesce(max(number), 0) FROM slipway.release WHERE application = $1";
+
     private readonly string _application;
     private readonly NpgsqlDataSource _source;
 
@@ -87,13 +90,16 @@ public sealed class Releases
 /// <param name="Files">The text of each file, by its path.</param>
 public sealed record Release(int Number, DateTimeOffset At, IReadOnlyDictionary<string, string> Files)
 {
+    /// <summary>What to say when an application has no release.</summary>
+    public static string NothingOf(string application) =>
+        $"Nothing is released under the name \"{application}\". The setting application is the name that stands in application.json. Take the folder of the application in with the command release, such as release samples/trade-permits.";
+
     /// <exception cref="RefusedApplicationException">There is none, or this Slipway does not understand it. An older one may have taken it in.</exception>
     public static Application Read(string application, Release? release)
     {
         if (release is null)
         {
-            throw new RefusedApplicationException([new Problem(ProblemCode.Missing, "", "",
-                $"Nothing is released under the name \"{application}\". The setting application is the name that stands in application.json. Take the folder of the application in with the command release, such as release samples/trade-permits.")]);
+            throw new RefusedApplicationException([new Problem(ProblemCode.Missing, "", "", NothingOf(application))]);
         }
 
         var (read, problems) = ApplicationFolder.Read(release.Files);

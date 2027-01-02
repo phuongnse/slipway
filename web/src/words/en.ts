@@ -14,6 +14,8 @@ export interface Words {
   noPage: string
   toFirstPage: string
   again: string
+  reload: string
+  copyFirst: string
   create: string
   update: string
   save: string
@@ -60,6 +62,8 @@ export const en: Words = {
   noPage: 'There is no such page, or it is not for you.',
   toFirstPage: 'Go to the first page',
   again: 'Try again',
+  reload: 'Load the page again',
+  copyFirst: 'What you have entered here is not kept. Copy what you need first.',
   create: 'Add',
   update: 'Change',
   save: 'Save',
@@ -106,6 +110,8 @@ export const en: Words = {
     changed: 'Somebody else changed this in the meantime. You now see what they saved. Look it over and save again.',
     notNow: 'This cannot be done now, since the record has changed. Load the page again to see it.',
     values: 'Something here is not right yet.',
+    newRelease: 'The application has changed. Load the page again to go on.',
+    notUsable: 'The application cannot be used at the moment. Try again later.',
     signedOut: 'You are signed out. Sign in again in a new tab, then come back here and save again.',
     noAnswer: 'The server does not answer. Check your connection and try again.',
     other: 'Something went wrong. Try again.',

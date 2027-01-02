@@ -16,7 +16,7 @@ export type Entered = Pick<Added, 'values' | 'rows'>
 export type Order = { sort: string; descending: boolean }
 
 /** Why something was not done: what the server said, or why it said nothing. */
-export type Reason = Refusal | 'signedOut' | 'noAnswer' | 'other'
+export type Reason = Refusal | 'signedOut' | 'notUsable' | 'noAnswer' | 'other'
 
 export class Failed extends Error {
   readonly reason: Reason
@@ -31,12 +31,18 @@ export class Failed extends Error {
 
 export const failed = (thrown: unknown) => (thrown instanceof Failed ? thrown : new Failed('other'))
 
+/** Of which release the site on the screen is. With any other, the server does nothing and says so. */
+let release: number | undefined
+
 async function ask<T>(method: string, address: string, body?: object): Promise<T> {
   let answer: Response
   try {
     answer = await fetch(address, {
       method,
-      headers: body && { 'Content-Type': 'application/json' },
+      headers: {
+        ...(release !== undefined && { 'Slipway-Release': `${release}` }),
+        ...(body && { 'Content-Type': 'application/json' }),
+      },
       body: body && JSON.stringify(body),
     })
   } catch {
@@ -45,6 +51,10 @@ async function ask<T>(method: string, address: string, body?: object): Promise<T
 
   if (answer.status === 401) {
     throw new Failed('signedOut')
+  }
+
+  if (answer.status === 503) {
+    throw new Failed('notUsable')
   }
 
   const said = (await answer.json().catch(() => undefined)) as unknown
@@ -57,7 +67,11 @@ async function ask<T>(method: string, address: string, body?: object): Promise<T
 }
 
 /** A site as this person sees it. All that it needs lies below the same address. */
-export const loadSite = (site: string) => ask<SiteView>('GET', site)
+export async function loadSite(site: string) {
+  const view = await ask<SiteView>('GET', site)
+  release = view.release
+  return view
+}
 
 /** The records of one entity, asked for from a site. With the name of a list, only those of that list are listed. */
 export function recordsOf(site: string, entity: string, list?: string | null) {

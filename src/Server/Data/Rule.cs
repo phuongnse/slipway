@@ -53,16 +53,17 @@ internal sealed record Rule(string Name, string Constraint, string Broken, strin
             yield return Check($"{field.Name} choice {Digest(names)}", $"{column} IN ({string.Join(", ", names)})", $"none of {string.Join(", ", names)}");
         }
 
+        // Nothing is not in an empty list either, so a field without a value has to be left out by itself.
         if (field.To is { } to)
         {
             yield return new Rule($"{field.Name} to {Digest([to])}", $"CONSTRAINT \"{field.Name} to {Digest([to])}\" FOREIGN KEY ({column}) REFERENCES {sql.Table(to)}",
-                $"{column} NOT IN (SELECT {Sql.Id} FROM {sql.Table(to)})", $"no \"{to}\" that is there");
+                $"{column} IS NOT NULL AND {column} NOT IN (SELECT {Sql.Id} FROM {sql.Table(to)})", $"no \"{to}\" that is there");
         }
 
         if (field.Type == FieldType.Person)
         {
             yield return new Rule($"{field.Name} person", $"CONSTRAINT \"{field.Name} person\" FOREIGN KEY ({column}) REFERENCES {People.Table}",
-                $"{column} NOT IN (SELECT id FROM {People.Table})", "nobody that Slipway knows");
+                $"{column} IS NOT NULL AND {column} NOT IN (SELECT id FROM {People.Table})", "nobody that Slipway knows");
         }
 
         if (field.Unique)

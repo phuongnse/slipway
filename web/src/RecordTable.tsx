@@ -1,6 +1,7 @@
 import { Alert, App, Button, Flex, Table, type TableColumnType } from 'antd'
 import { useCallback, useMemo, useState } from 'react'
 import { recordsOf, type Order } from './api'
+import { Again } from './Problem'
 import { RecordDialog } from './RecordDialog'
 import type { ListedRecord, PartView } from './server'
 import { alignOf, shown } from './shown'
@@ -37,11 +38,7 @@ export function RecordTable({
         </Button>
       )}
       {problem && (
-        <Alert
-          type="error"
-          title={words.failed[problem.reason]}
-          action={<Button onClick={again}>{words.again}</Button>}
-        />
+        <Alert type="error" title={words.failed[problem.reason]} action={<Again problem={problem} again={again} />} />
       )}
       <Table<ListedRecord>
         aria-label={label}

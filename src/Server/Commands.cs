@@ -14,6 +14,7 @@ internal static class Commands
         Slipway knows these commands, and serves the newest release of the application without any:
           release <folder>         checks the folder of an application and releases it
           releases                 lists the releases with what changed in each
+          back <number>            releases the files of an earlier release again
           export <number> <folder> writes the files of a release into a new folder
           people                   lists everybody who has signed in, with the roles given to them and where they sign in
           give <role> <person>     gives somebody a role
@@ -32,7 +33,7 @@ internal static class Commands
             return 0;
         }
 
-        if (words is not (["release", _] or ["releases" or "people"] or ["export" or "give" or "take", _, _]))
+        if (words is not (["release" or "back", _] or ["releases" or "people"] or ["export" or "give" or "take", _, _]))
         {
             return await RefuseAsync(Usage);
         }
@@ -55,15 +56,34 @@ internal static class Commands
         var releases = database.ReleasesOf(application);
         return words switch
         {
-            ["releases"] => await ListAsync(releases),
+            ["releases"] => await ListAsync(releases, application),
             ["export", var number, var to] => await ExportAsync(releases, application, number, to),
-            _ => await OfPeopleAsync(database, Release.Read(application, await releases.NewestAsync()), words),
+            ["back", var number] => await GoBackAsync(settings, releases, application, number),
+            _ => await OfPeopleAsync(database, releases, application, words),
         };
     }
 
-    private static async Task<int> ReleaseAsync(IConfiguration settings, string folder)
+    private static Task<int> ReleaseAsync(IConfiguration settings, string folder)
     {
         var (application, files, wrong) = ApplicationFolder.Read(folder);
+        return ReleaseAsync(settings, application, files, wrong);
+    }
+
+    /// <summary>The earlier release stays what it was, and what ran since then too. Its files become the newest release.</summary>
+    private static async Task<int> GoBackAsync(IConfiguration settings, Releases releases, string name, string number)
+    {
+        if (await FindAsync(releases, number) is not { } release)
+        {
+            return await RefuseAsync(NoRelease(name, number));
+        }
+
+        var (application, wrong) = ApplicationFolder.Read(release.Files);
+        return await ReleaseAsync(settings, application, release.Files, wrong);
+    }
+
+    /// <param name="wrong">Everything that is wrong with the files. There is no application then.</param>
+    private static async Task<int> ReleaseAsync(IConfiguration settings, Application? application, IReadOnlyDictionary<string, string> files, IReadOnlyList<Problem> wrong)
+    {
         var problems = wrong.ToList();
         var address = Settings.Database(settings, problems);
         if (application is not null)
@@ -84,7 +104,7 @@ internal static class Commands
             var (newest, before) = await database.ReleaseAsync(application, files);
             await Console.Out.WriteLineAsync(newest == before
                 ? $"Release {newest.Number} of {application.Name} has the same files already. Nothing was released."
-                : $"{application.Name} has release {newest.Number} now: {Describe(before, newest)}. Slipway runs it from its next start on.");
+                : $"{application.Name} has release {newest.Number} now: {Describe(before, newest)}. Whatever is done from now on uses it.");
             return 0;
         }
         catch (RefusedApplicationException refused)
@@ -93,7 +113,7 @@ internal static class Commands
         }
     }
 
-    private static async Task<int> ListAsync(Releases releases)
+    private static async Task<int> ListAsync(Releases releases, string name)
     {
         Release? before = null;
         await foreach (var release in releases.ListAsync())
@@ -102,14 +122,14 @@ internal static class Commands
             before = release;
         }
 
-        return 0;
+        return before is null ? await RefuseAsync(Release.NothingOf(name)) : 0;
     }
 
     private static async Task<int> ExportAsync(Releases releases, string application, string number, string folder)
     {
-        if (!int.TryParse(number, CultureInfo.InvariantCulture, out var one) || await releases.FindAsync(one) is not { } release)
+        if (await FindAsync(releases, number) is not { } release)
         {
-            return await RefuseAsync($"{application} has no release \"{number}\". The command releases lists those that it has.");
+            return await RefuseAsync(NoRelease(application, number));
         }
 
         if (ApplicationFolder.Write(folder, release.Files) is { } problem)
@@ -120,6 +140,11 @@ internal static class Commands
         await Console.Out.WriteLineAsync($"The files of release {release.Number} of {application} are in {Path.GetFullPath(folder)}.");
         return 0;
     }
+
+    private static async Task<Release?> FindAsync(Releases releases, string number) =>
+        int.TryParse(number, CultureInfo.InvariantCulture, out var one) ? await releases.FindAsync(one) : null;
+
+    private static string NoRelease(string application, string number) => $"{application} has no release \"{number}\". The command releases lists those that it has.";
 
     /// <param name="before">The release before it, or null when it is the first.</param>
     private static string Describe(Release? before, Release release)
@@ -134,12 +159,24 @@ internal static class Commands
             .Where(kind => kind.Item2.Count > 0).Select(kind => $"{kind.Item1} {string.Join(", ", kind.Item2)}"));
     }
 
-    private static async Task<int> OfPeopleAsync(Database database, Application application, string[] words)
+    private static async Task<int> OfPeopleAsync(Database database, Releases releases, string application, string[] words)
     {
-        var people = database.PeopleOf(application);
-        return words is [var command, var role, var name]
-            ? await ChangeAsync(application, people, command == "give", role, name)
-            : await ListAsync(people);
+        while (true)
+        {
+            var release = await releases.NewestAsync();
+            var read = Release.Read(application, release);
+            var people = database.PeopleOf(read, release!.Number);
+            try
+            {
+                return words is [var command, var role, var name]
+                    ? await ChangeAsync(read, people, command == "give", role, name)
+                    : await ListAsync(people);
+            }
+            catch (OldReleaseException)
+            {
+                // Another one came just now, which can have other roles. Nothing has been done.
+            }
+        }
     }
 
     private static async Task<int> ListAsync(People people)

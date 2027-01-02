@@ -39,7 +39,7 @@ internal static class Screen
         context.Response.Headers.ContentSecurityPolicy =
             $"default-src 'self'; style-src 'self' 'nonce-{context.Items[StyleCode]}' 'report-sample'; form-action {string.Join(' ', leadsTo.Prepend("'self'"))}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 
-    public static void MapScreen(this WebApplication app, Application application)
+    public static void MapScreen(this IEndpointRouteBuilder app, Application application)
     {
         app.MapGet("/", context => BeginAsync(context, application));
         foreach (var (name, site) in application.Sites)
@@ -80,6 +80,18 @@ internal static class Screen
         return ShowAsync(context, $"""<template lang="{words.Language}" data-sign="{sign}"><h1>{HtmlEncoder.Default.Encode(what)}</h1>{ways}</template>""");
     }
 
+    /// <summary>For every address while the newest release cannot be used here. What the browser's part asks for gets no page.</summary>
+    public static Task SayNotUsableAsync(HttpContext context)
+    {
+        if (!context.Request.Path.StartsWithSegments("/api"))
+        {
+            return SayAsync(context, StatusCodes.Status503ServiceUnavailable, words => (words.NotUsable, words.Again));
+        }
+
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return Task.CompletedTask;
+    }
+
     private static Task SayNoPageAsync(HttpContext context) =>
         SayAsync(context, StatusCodes.Status404NotFound, words => (words.NoPage, words.ToFirstPage));
 
@@ -103,8 +115,9 @@ internal static class Screen
 
         return WhenSignedInAsync(context, sites[0].Value.SignIn, person =>
         {
+            var release = context.RequestServices.GetRequiredService<Records>().Release;
             // The page of a site says so to somebody who has no use of it yet.
-            var first = sites.Select(site => SiteView.Of(application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
+            var first = sites.Select(site => SiteView.Of(release, application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
                 .FirstOrDefault(address => address is not null);
             context.Response.Redirect($"/{application.Name}/{first ?? sites[0].Key}");
             return Task.CompletedTask;

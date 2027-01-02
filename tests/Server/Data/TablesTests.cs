@@ -35,11 +35,11 @@ public sealed class TablesTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task What_the_application_no_longer_has_is_told_and_stays()
+    public async Task What_the_application_no_longer_has_is_told_and_stays_when_something_is_in_it()
     {
         var database = await Postgres.NewDatabaseAsync();
         await AddCompanyAsync(database, Companies.With(Companies.Code, Companies.TaxCode), ("code", "A1"), ("taxCode", "7"));
-        await Postgres.RunAsync(database, $"CREATE TABLE {Companies.Table("product")} (_id uuid PRIMARY KEY, _version bigint NOT NULL)");
+        await Postgres.RunAsync(database, $"CREATE TABLE {Companies.Table("product")} (_id uuid PRIMARY KEY, _version bigint NOT NULL); INSERT INTO {Companies.Table("product")} VALUES (gen_random_uuid(), 1)");
 
         Assert.Equal(
             [("entities/company.json", "/fields"), ("entities/product.json", "")],
@@ -48,6 +48,26 @@ public sealed class TablesTests : IAsyncDisposable
         await Postgres.RunAsync(database, $"DROP TABLE {Companies.Table("product")}");
         var records = await OpenAsync(database, Companies.With(Companies.Code, Companies.TaxCode));
         Assert.Equal("7", Assert.Single((await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Records).Values["taxCode"]);
+    }
+
+    [Fact]
+    public async Task What_the_application_no_longer_has_goes_when_nothing_is_in_it()
+    {
+        // Each way in which something can hold on to what goes: a rule, an index, a reference to it and one back.
+        var database = await Postgres.NewDatabaseAsync();
+        var full = Companies.WithPermits(
+            [Companies.Code, Companies.TaxCode, Companies.Days, Companies.To("permit", "permit")], ["code"], Companies.Code, Companies.To("holder", "company"));
+        await AddCompanyAsync(database, full, ("code", "A1"));
+
+        var records = await OpenAsync(database, Companies.With(Companies.Code));
+
+        Assert.Equal("A1", Assert.Single((await records.ListAsync(_all, "company", cancel: TestContext.Current.CancellationToken)).Records).Values["code"]);
+        Assert.Equal(
+            ["company _id", "company _version", "company code"],
+            await Postgres.ReadAsync(database, "SELECT table_name || ' ' || column_name FROM information_schema.columns WHERE table_schema = 'app-companies' ORDER BY 1"));
+
+        // And it can come back.
+        await AddCompanyAsync(database, full, ("code", "B2"), ("taxCode", "7"));
     }
 
     [Fact]

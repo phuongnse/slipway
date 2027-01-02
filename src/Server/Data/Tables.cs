@@ -4,14 +4,17 @@ using Slipway.Model;
 namespace Slipway.Server.Data;
 
 /// <summary>
-/// Makes the tables fit an application. It never removes a table, a column or a record: all that it drops is a rule or an
-/// order that the application no longer has. When something is there that the application does not have, or a record breaks a new
-/// rule, that is a problem.
+/// Makes the tables fit an application. It never removes a record or a value: a table or a column that the application no
+/// longer has goes only when nothing is in it. Otherwise, or when a record breaks a new rule, that is a problem.
 /// </summary>
 /// <param name="connection">With a transaction that waits for its turn with <see cref="Database.OneAtATime"/>. Whoever began it commits it only when there is no problem.</param>
 internal sealed class Tables(Application application, Sql sql, Orders orders, NpgsqlConnection connection)
 {
     private readonly List<Problem> _problems = [];
+
+    // What is gone from the application and has nothing in it: the change of each table, and the tables that go as a whole.
+    private readonly List<string> _emptyColumns = [];
+    private readonly List<string> _emptyTables = [];
     private readonly List<KeptTable> _wanted = [.. KeptTable.Of(application)];
 
     /// <returns>The field behind each unique rule of an entity, by the name that the rule has in the database, or everything that does not fit.</returns>
@@ -20,7 +23,7 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
         await RunAsync($"CREATE SCHEMA IF NOT EXISTS {sql.Schema}", cancel);
         var there = await ReadColumnsAsync(cancel);
         var rules = await ReadRulesAsync(cancel);
-        FindWhatIsGone(there);
+        await FindWhatIsGoneAsync(there, cancel);
         foreach (var table in _wanted)
         {
             FindOtherTypes(table, there.GetValueOrDefault(table.Name));
@@ -38,6 +41,7 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
             return (new Dictionary<string, string>(), [.. _problems.OrderBy(problem => problem.File, StringComparer.Ordinal)]);
         }
 
+        await RemoveEmptyAsync(cancel);
         await FitIndexesAsync(cancel);
         rules = await ReadRulesAsync(cancel);
         var unique = application.Entities
@@ -46,24 +50,58 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
         return (unique, []);
     }
 
-    private void FindWhatIsGone(Dictionary<string, Dictionary<string, string>> there)
+    private async Task FindWhatIsGoneAsync(Dictionary<string, Dictionary<string, string>> there, CancellationToken cancel)
     {
         foreach (var (name, columns) in there)
         {
             if (_wanted.Find(table => table.Name == name) is not { } table)
             {
+                if (await CountAsync(name, "true", cancel) is not (> 0 and var held))
+                {
+                    _emptyTables.Add(sql.Table(name));
+                    continue;
+                }
+
                 // Before the dot stands the entity whose rows they are, and that one can still be there.
                 var entity = name.Split('.')[0];
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(entity), name != entity && application.Entities.ContainsKey(entity) ? "/rows" : "",
-                    $"The database has a table for \"{name}\", and the application no longer has it. Bring it back, or remove the table {sql.Table(name)} yourself."));
+                    $"The database has a table for \"{name}\" with something in it, and the application no longer has it: {held}. Bring it back, or remove the table {sql.Table(name)} yourself."));
                 continue;
             }
 
             foreach (var column in columns.Keys.Except(table.Fields.Select(field => field.Name)).Order(StringComparer.Ordinal))
             {
+                if (await CountAsync(name, $"{Sql.Column(column)} IS NOT NULL", cancel) is not (> 0 and var held))
+                {
+                    _emptyColumns.Add($"ALTER TABLE {sql.Table(name)} DROP COLUMN {Sql.Column(column)}");
+                    continue;
+                }
+
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(table.Entity), $"{table.Place}/fields",
-                    $"The database has a \"{column}\" for each {(table.IsOfRows ? "row" : "record")}, and the application no longer has it. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(name)} yourself."));
+                    $"The database has {(table.IsOfRows ? "rows" : "records")} with a value in \"{column}\", and the application no longer has it: {held}. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(name)} yourself."));
             }
+        }
+    }
+
+    /// <returns>How many there are in a table. Nobody can add another one before this is over.</returns>
+    private async Task<long> CountAsync(string table, string which, CancellationToken cancel)
+    {
+        await RunAsync($"LOCK TABLE {sql.Table(table)} IN ACCESS EXCLUSIVE MODE", cancel);
+        await using var command = new NpgsqlCommand($"SELECT count(*) FROM {sql.Table(table)} WHERE {which}", connection);
+        return (long)(await command.ExecuteScalarAsync(cancel))!;
+    }
+
+    /// <summary>After the rules that the application no longer has, since these can refer to a table. All tables go at once, since they can refer to each other.</summary>
+    private async Task RemoveEmptyAsync(CancellationToken cancel)
+    {
+        foreach (var change in _emptyColumns)
+        {
+            await RunAsync(change, cancel);
+        }
+
+        if (_emptyTables.Count > 0)
+        {
+            await RunAsync($"DROP TABLE {string.Join(", ", _emptyTables)}", cancel);
         }
     }
 
@@ -123,9 +161,7 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
         foreach (var (place, field, rule) in wanted.Where(own => !there.ContainsKey((kept.Name, own.Rule.Name))))
         {
             // What is found now is still true when the rule is added.
-            await RunAsync($"LOCK TABLE {table} IN ACCESS EXCLUSIVE MODE", cancel);
-            await using var command = new NpgsqlCommand($"SELECT count(*) FROM {table} WHERE {rule.Broken}", connection);
-            if (await command.ExecuteScalarAsync(cancel) is long and > 0 and var count)
+            if (await CountAsync(kept.Name, rule.Broken, cancel) is > 0 and var count)
             {
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(kept.Entity), place,
                     $"The database has {(kept.IsOfRows ? "rows" : "records")} that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct them, then set it again."));

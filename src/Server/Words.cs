@@ -13,6 +13,7 @@ internal sealed record Words
     {
         Language = "en",
         NoPage = "There is no such page.",
+        NotUsable = "The application cannot be used at the moment. Whoever looks after it has to correct something.",
         WhereTo = "Where do you want to go?",
         SignInFailed = signIn => $"Signing in with “{signIn}” did not work.",
         SignInUnreachable = signIn => $"The sign-in “{signIn}” cannot be reached.",
@@ -28,6 +29,7 @@ internal sealed record Words
     {
         Language = "vi",
         NoPage = "Không có trang này.",
+        NotUsable = "Ứng dụng tạm thời không dùng được. Người quản trị cần sửa lại cấu hình.",
         WhereTo = "Bạn muốn vào đâu?",
         SignInFailed = signIn => $"Đăng nhập bằng “{signIn}” không thành công.",
         SignInUnreachable = signIn => $"Không kết nối được với hệ thống đăng nhập “{signIn}”.",
@@ -43,6 +45,8 @@ internal sealed record Words
     public required string Language { get; init; }
 
     public required string NoPage { get; init; }
+
+    public required string NotUsable { get; init; }
 
     public required string WhereTo { get; init; }
 

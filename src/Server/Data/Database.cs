@@ -44,17 +44,28 @@ public sealed class Database : IAsyncDisposable
         }
     }
 
-    public People PeopleOf(Application application) => new(application, _source, new Sql(application.Name));
+    /// <param name="release">The number of the release in which it is so.</param>
+    public People PeopleOf(Application application, int release) => new(application, new DataOfRelease(_source, application.Name, release), new Sql(application.Name));
 
     public Releases ReleasesOf(string application) => new(application, _source);
+
+    /// <returns>The number of the newest release, or 0 when nothing is released. Nobody can cancel that, for the reason that <see cref="People.FindAsync(Guid, string)"/> gives.</returns>
+    public async Task<int> NewestOfAsync(string application)
+    {
+        await using var command = _source.CreateCommand(Releases.NewestNumber);
+        command.Parameters.Add(new() { Value = application });
+        return (int)(await command.ExecuteScalarAsync(CancellationToken.None))!;
+    }
 
     /// <summary>Makes the tables of an application fit its newest release. Nobody can release another one meanwhile.</summary>
     /// <param name="read">Gives the application, or refuses it. It gets null when nothing is released.</param>
     /// <exception cref="RefusedApplicationException">Something stands in the way. Nothing was changed.</exception>
-    public Task<(Application Application, Records Records)> FitAsync(string name, Func<Release?, Application> read, CancellationToken cancel = default) => InTurnAsync(async connection =>
+    public Task<ReleasedApplication> FitAsync(string name, Func<Release?, Application> read, CancellationToken cancel = default) => InTurnAsync(async connection =>
     {
-        var application = read(await Releases.NewestAsync(connection, name, cancel));
-        return (application, await FitAsync(application, connection, cancel));
+        var release = await Releases.NewestAsync(connection, name, cancel);
+        var application = read(release);
+        var number = release?.Number ?? 0;
+        return new ReleasedApplication(number, application, await FitAsync(application, number, connection, cancel), PeopleOf(application, number));
     }, cancel);
 
     /// <summary>Releases an application and makes its tables fit it, unless the newest release has the very same files.</summary>
@@ -63,39 +74,57 @@ public sealed class Database : IAsyncDisposable
     /// <exception cref="RefusedApplicationException">Something stands in the way. Nothing was changed or released.</exception>
     public Task<(Release Newest, Release? Before)> ReleaseAsync(Application application, IReadOnlyDictionary<string, string> files, CancellationToken cancel = default) => InTurnAsync(async connection =>
     {
+        // Whoever writes something has done so by the release before, or finds the new one. This comes before any table is locked,
+        // or a writer and this could wait for each other.
+        await using (var alone = new NpgsqlCommand(DataOfRelease.Alone, connection) { Parameters = { new() { Value = application.Name } } })
+        {
+            await alone.ExecuteNonQueryAsync(cancel);
+        }
+
         var before = await Releases.NewestAsync(connection, application.Name, cancel);
         if (before is not null && FileChanges.Between(before.Files, files).None)
         {
             return (before, before);
         }
 
-        await FitAsync(application, connection, cancel);
-        return (await Releases.AddAsync(connection, application.Name, (before?.Number ?? 0) + 1, files, cancel), before);
+        var number = (before?.Number ?? 0) + 1;
+        await FitAsync(application, number, connection, cancel);
+        return (await Releases.AddAsync(connection, application.Name, number, files, cancel), before);
     }, cancel);
 
     /// <summary>Does something in a transaction while nobody else makes tables or releases. When it fails, nobody ever sees what it changed.</summary>
     private Task<T> InTurnAsync<T>(Func<NpgsqlConnection, Task<T>> run, CancellationToken cancel) => UsingAsync(async () =>
     {
         await using var connection = await _source.OpenConnectionAsync(cancel);
-        await using var transaction = await connection.BeginTransactionAsync(cancel);
-        await using (var wait = new NpgsqlCommand(OneAtATime, connection))
+        while (true)
         {
-            await wait.ExecuteNonQueryAsync(cancel);
-        }
+            await using var transaction = await connection.BeginTransactionAsync(cancel);
+            try
+            {
+                await using (var wait = new NpgsqlCommand(OneAtATime, connection))
+                {
+                    await wait.ExecuteNonQueryAsync(cancel);
+                }
 
-        var done = await run(connection);
-        await transaction.CommitAsync(cancel);
-        return done;
+                var done = await run(connection);
+                await transaction.CommitAsync(cancel);
+                return done;
+            }
+            catch (PostgresException problem) when (problem.SqlState == PostgresErrorCodes.DeadlockDetected)
+            {
+                // This and somebody who reads from several tables waited for each other, and PostgreSQL has ended this one.
+            }
+        }
     });
 
-    private async Task<Records> FitAsync(Application application, NpgsqlConnection connection, CancellationToken cancel)
+    private async Task<Records> FitAsync(Application application, int release, NpgsqlConnection connection, CancellationToken cancel)
     {
         var sql = new Sql(application.Name);
         var language = await OrderOfAsync(application.Languages[0], connection, cancel);
         var orders = new Orders(application, sql, language, await VersionOfAsync(language, connection, cancel));
         var (unique, problems) = await new Tables(application, sql, orders, connection).FitAsync(cancel);
         return problems.Count == 0
-            ? new Records(application, _source, sql, orders, language, unique)
+            ? new Records(application, new DataOfRelease(_source, application.Name, release), sql, orders, language, unique)
             : throw new RefusedApplicationException(problems);
     }
 
@@ -145,3 +174,7 @@ public sealed class Database : IAsyncDisposable
     private static RefusedApplicationException CannotBeUsed(Exception problem) =>
         new([new Problem(ProblemCode.Database, "", "", $"The database cannot be used. {problem.Message}")]);
 }
+
+/// <summary>An application as one release describes it, with the only ways to its records and to the roles that people have in it.</summary>
+/// <param name="Release">The number of the release, or 0 when it is none.</param>
+public sealed record ReleasedApplication(int Release, Application Application, Records Records, People People);

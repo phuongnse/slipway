@@ -47,19 +47,26 @@ When you are done, `docker compose down` stops both and keeps the records, the p
 
 `samples/trade-permits` is an application: a folder of files that describe it. Slipway does not run the folder itself. You release it, which puts all of its files into the database, and the newest release is what runs.
 
-To change the application, change its files and release the folder again. Slipway first checks the files, the settings and the records that are there. When something is wrong, it tells you all of it, and nothing is released. Otherwise start Slipway again, and the new release runs. Do that at once: until then the release before it goes on with tables that are made for the new one.
+To change the application, change its files and release the folder again. Slipway first checks the files, the settings and the records that are there. When something is wrong, it tells you all of it, and nothing is released. Otherwise the release counts at once, on every server and for whatever is done from then on. Nobody has to start anything again or to sign in again. Whoever has a page open from before is told to load it again.
+
+A field, a kind of rows or an entity that you take out of the application goes from the database too when nothing is in it. When something is, the release is refused.
 
 | Command | What it does |
 |---|---|
 | `release <folder>` | Checks a folder and releases it |
 | `releases` | Lists the releases, with the files that changed in each |
+| `back <number>` | Releases the files of an earlier release again, for when something was wrong with a later one |
 | `export <number> <folder>` | Writes the files of a release into a new folder, where you can go on working with them |
+
+`back` is refused like any other release, such as when people have entered something already in a field that the earlier one does not have. Then correct the files of the newest release instead.
+
+A release can need a new setting, such as that of another sign-in. Slipway reads its settings only when it starts. So set it and start every server again before you release. Slipway takes the settings of a sign-in that is still to come when they are complete.
 
 Each stands where `release samples/trade-permits` does above. Any word that is no command, such as `help`, shows all commands.
 
 Which application, database and sign-in it uses stands in `src/Server/Properties/launchSettings.json`. That file is only for trying Slipway out. Elsewhere you say it when you start Slipway or give it a command, and it tells you what is missing. The setting `application` is the name in `application.json`.
 
-**An installation from before there were releases** had a folder as that setting. Release the folder once and set the name instead. The records, the people and their roles stay as they are.
+**An installation from before there were releases** had a folder as that setting. Set the name instead, and then release the folder once. The records, the people and their roles stay as they are.
 
 ## Where people sign in
 

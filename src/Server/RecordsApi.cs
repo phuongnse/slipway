@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http.HttpResults;
 using Microsoft.AspNetCore.Mvc;
@@ -6,9 +7,15 @@ using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
-/// <summary>The addresses at which the records of an application are listed, added and changed.</summary>
+/// <summary>
+/// The addresses at which the records of an application are listed, added and changed. Whoever shows a site says with each
+/// request of which release that is. When there is a newer one, their form can lack what a record needs now, so they
+/// have to load the site again.
+/// </summary>
 internal static class RecordsApi
 {
+    private const string OfRelease = "Slipway-Release";
+
     public static void MapRecords(this IEndpointRouteBuilder api)
     {
         var records = api.MapGroup("/records/{entity}").AddEndpointFilter(TellRefusalAsync);
@@ -74,18 +81,32 @@ internal static class RecordsApi
         [Refusal.Changed] = StatusCodes.Status409Conflict,
         [Refusal.NotNow] = StatusCodes.Status409Conflict,
         [Refusal.Values] = StatusCodes.Status422UnprocessableEntity,
+        [Refusal.NewRelease] = StatusCodes.Status409Conflict,
     };
 
     private static async ValueTask<object?> TellRefusalAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
+        var records = context.HttpContext.RequestServices.GetRequiredService<Records>();
+        if (context.HttpContext.Request.Headers.TryGetValue(OfRelease, out var shown) && shown != records.Release.ToString(CultureInfo.InvariantCulture))
+        {
+            return Tell(Refusal.NewRelease, []);
+        }
+
         try
         {
             return await next(context);
         }
+        catch (OldReleaseException)
+        {
+            // What was entered has been read already, so this cannot begin again by itself.
+            return Tell(Refusal.NewRelease, []);
+        }
         catch (RefusedRecordException refused)
         {
-            return TypedResults.Json(new Refused(refused.Refusal, refused.Problems), statusCode: _statuses[refused.Refusal]);
+            return Tell(refused.Refusal, refused.Problems);
         }
+
+        static JsonHttpResult<Refused> Tell(Refusal refusal, IReadOnlyList<FieldProblem> problems) => TypedResults.Json(new Refused(refusal, problems), statusCode: _statuses[refusal]);
     }
 }
 

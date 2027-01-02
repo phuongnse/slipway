@@ -26,6 +26,9 @@ public enum Refusal
 
     /// <summary>Some values are wrong.</summary>
     Values,
+
+    /// <summary>The application has a newer release than the one of which this comes.</summary>
+    NewRelease,
 }
 
 /// <param name="Field">The field, or the name of the rows when it is all of them. Of a row that is not there it is "id".</param>

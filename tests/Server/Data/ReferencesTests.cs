@@ -166,6 +166,14 @@ public sealed class ReferencesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_new_reference_to_an_entity_without_records_stands_in_nobodys_way()
+    {
+        await AddCompanyAsync("A1");
+
+        await _opened.FitAsync(Companies.WithPermits([.. _company, Companies.To("permit", "permit")], ["code"], Companies.To("holder", "company")), Cancel);
+    }
+
+    [Fact]
     public async Task The_longest_names_that_there_can_be_make_a_rule_that_is_known_again()
     {
         // Were it not, the second start would refuse to add it twice.
