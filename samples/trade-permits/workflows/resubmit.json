@@ -1,0 +1,6 @@
+{
+  "label": { "vi": "Nộp lại", "en": "Submit again" },
+  "record": "application",
+  "requires": "status == 'incomplete'",
+  "writes": { "status": "'submitted'" }
+}

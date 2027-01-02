@@ -6,5 +6,5 @@
     { "entity": "product", "may": ["read"] },
     { "entity": "company", "may": ["read"] }
   ],
-  "workflows": ["propose", "issue", "send-back", "reject"]
+  "workflows": ["propose", "issue", "ask-for-more", "resubmit", "send-back", "reject"]
 }

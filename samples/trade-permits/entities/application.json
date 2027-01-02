@@ -2,7 +2,7 @@
   "label": { "vi": "Đơn xin phép", "en": "Application" },
   "shownBy": ["number"],
   "sortedBy": ["number", "company", "programme"],
-  "updateWhen": "status == 'submitted'",
+  "updateWhen": "status == 'submitted' or status == 'incomplete'",
   "fields": [
     {
       "name": "number",
@@ -30,6 +30,7 @@
       "type": "choice",
       "choices": [
         { "name": "submitted", "label": { "vi": "Đã nộp", "en": "Submitted" } },
+        { "name": "incomplete", "label": { "vi": "Cần bổ sung", "en": "Something is missing" } },
         { "name": "proposed", "label": { "vi": "Chờ quyết định", "en": "Waiting for a decision" } },
         { "name": "issued", "label": { "vi": "Đã cấp phép", "en": "Permit issued" } },
         { "name": "rejected", "label": { "vi": "Bị từ chối", "en": "Refused" } }
@@ -37,6 +38,14 @@
       "required": true,
       "workflowOnly": true,
       "default": "submitted"
+    },
+    {
+      "name": "missing",
+      "label": { "vi": "Nội dung cần bổ sung", "en": "What is missing" },
+      "type": "text",
+      "multiline": true,
+      "maxLength": 1000,
+      "workflowOnly": true
     },
     {
       "name": "assessment",

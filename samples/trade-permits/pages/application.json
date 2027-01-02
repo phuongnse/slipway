@@ -1,6 +1,6 @@
 {
   "label": { "vi": "Đơn xin phép", "en": "Application" },
   "content": [
-    { "show": "record", "of": "application", "actions": ["create", "update"], "workflows": ["propose", "issue", "send-back", "reject"] }
+    { "show": "record", "of": "application", "actions": ["create", "update"], "workflows": ["propose", "issue", "ask-for-more", "resubmit", "send-back", "reject"] }
   ]
 }

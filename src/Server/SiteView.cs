@@ -1,4 +1,5 @@
 using Slipway.Model;
+using Slipway.Model.Expressions;
 using Slipway.Server.Data;
 
 namespace Slipway.Server;
@@ -14,7 +15,8 @@ namespace Slipway.Server;
 /// <param name="Missing">The record to which the person belongs by the sign-in, when it is not there yet, or null.</param>
 internal sealed record SiteView(string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages, MissingView? Missing)
 {
-    public static SiteView Of(Application application, Site site, Person person, string language)
+    /// <param name="own">The record to which the person belongs by the sign-in, as people see it. Only a form needs it.</param>
+    public static SiteView Of(Application application, Site site, Person person, string language, FoundRecord? own = null)
     {
         var roles = person.Roles;
         return new(site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)),
@@ -25,7 +27,7 @@ internal sealed record SiteView(string Label, string Language, string TimeZone, 
             .. pages.Select(name => new PageView(name, application.Pages[name].Label[language], [.. application.Pages[name].Content.Index()
                 .Where(part => application.GrantsOf(roles, RecordAction.Read, part.Item.Of) is { Count: > 0 } reading
                     && (part.Item as Table)?.Only?.Fields.All(field => reading.All(grant => grant.IsAbout(field))) != false)
-                .Select(part => PartView.Of(application, part.Item, ListName.Of(name, part.Index, part.Item), roles, language))]))
+                .Select(part => PartView.Of(application, part.Item, ListName.Of(name, part.Index, part.Item), person, language, own))]))
                 .Where(page => page.Content.Count > 0),
         ];
     }
@@ -70,8 +72,9 @@ internal sealed record PartView(
     bool MayUpdate,
     IReadOnlyList<WorkflowView> Workflows)
 {
-    public static PartView Of(Application application, Part part, string? list, IReadOnlyList<string> roles, string language)
+    public static PartView Of(Application application, Part part, string? list, Person person, string language, FoundRecord? own)
     {
+        var roles = person.Roles;
         var entity = application.Entities[part.Of];
         var table = part as Table;
         var actions = table is null ? part.Actions : application.ActionsOf(table);
@@ -85,7 +88,7 @@ internal sealed record PartView(
             entity.Label[language],
             [.. entity.SortedBy.Where(field => reading.All(grant => grant.IsAbout(field)))],
             [.. entity.Fields.Where(field => IsSeen(field.Name))
-                .Select(field => FieldView.Of(field, language, field.IsEntered && IsIn(adding, field.Name), field.IsEntered && IsIn(changing, field.Name)))],
+                .Select(field => FieldView.Of(field, language, field.IsEntered && IsIn(adding, field.Name), field.IsEntered && IsIn(changing, field.Name), BeginsWith(field)))],
             [.. (table?.Fields ?? []).Where(IsSeen)],
             [.. entity.Rows.Where(rows => IsSeen(rows.Name)).Select(rows => new RowsView(
                 rows.Name, rows.Label[language], [.. rows.Fields.Select(field => FieldView.Of(field, language, true, true))], rows.Required, Records.MostRows, IsIn(adding, rows.Name), IsIn(changing, rows.Name)))],
@@ -95,6 +98,11 @@ internal sealed record PartView(
             [.. ((part as SingleRecord)?.Workflows ?? []).Where(name => application.MayRun(roles, name)).Select(name => WorkflowView.Of(name, application.Workflows[name], entity, language))]);
 
         bool IsSeen(string name) => IsIn(reading, name);
+
+        // Where somebody may add only what belongs to them, that is what they would have to choose.
+        FoundRecord? BeginsWith(Field field) =>
+            field.To is { } to && to == person.Belongs?.Entity && adding.Count > 0 && adding.All(grant => grant.Only?.Parts.Any(part =>
+                part.Root is CallNode { Name: Expression.BelongsTo } belongs && Expression.BelongingOf(belongs) == field.Name) == true) ? own : null;
 
         static bool IsIn(IReadOnlyList<Grant> grants, string name) => grants.Any(grant => grant.IsAbout(name));
 
@@ -123,10 +131,23 @@ internal sealed record RowsView(string Name, string Label, IReadOnlyList<FieldVi
 /// <param name="Max">The largest.</param>
 /// <param name="Choices">In the order in which a form offers them, and none when it is no choice.</param>
 /// <param name="To">The entity among whose records a form searches, or null when it is no reference.</param>
+/// <param name="Begins">The record that the form for a new one begins with, or null when it begins with nothing.</param>
 internal sealed record FieldView(
-    string Name, string Label, FieldType Type, bool Added, bool Changed, bool Required, int? MaxLength, bool Multiline, long? Min, long? Max, IReadOnlyList<ChoiceView> Choices, string? To)
+    string Name,
+    string Label,
+    FieldType Type,
+    bool Added,
+    bool Changed,
+    bool Required,
+    int? MaxLength,
+    bool Multiline,
+    long? Min,
+    long? Max,
+    IReadOnlyList<ChoiceView> Choices,
+    string? To,
+    FoundRecord? Begins)
 {
-    public static FieldView Of(Field field, string language, bool added, bool changed) => new(
+    public static FieldView Of(Field field, string language, bool added, bool changed, FoundRecord? begins = null) => new(
         field.Name,
         field.Label[language],
         field.Type,
@@ -138,7 +159,8 @@ internal sealed record FieldView(
         field.Min,
         field.Max,
         [.. field.Choices.Select(choice => new ChoiceView(choice.Name, choice.Label[language]))],
-        field.To);
+        field.To,
+        begins);
 }
 
 internal sealed record ChoiceView(string Name, string Label);

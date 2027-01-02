@@ -1,0 +1,7 @@
+{
+  "label": { "vi": "Yêu cầu bổ sung", "en": "Ask for more" },
+  "record": "application",
+  "requires": "status == 'submitted'",
+  "asks": [{ "field": "missing", "required": true }],
+  "writes": { "status": "'incomplete'" }
+}

@@ -6,6 +6,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.OpenApi;
 using Microsoft.OpenApi;
 using Slipway.Model;
+using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
@@ -35,8 +36,11 @@ internal static class Api
 
     private static void MapSite(this RouteGroupBuilder api, string site)
     {
-        api.MapGet("", ([FromServices] Application application, ClaimsPrincipal person, HttpRequest request) =>
-            TypedResults.Ok(SiteView.Of(application, application.Sites[site], SignIn.PersonOf(person), BrowserLanguage.Of(request, application))));
+        api.MapGet("", async ([FromServices] Application application, [FromServices] Records records, ClaimsPrincipal person, HttpRequest request, CancellationToken cancel) =>
+        {
+            var who = SignIn.PersonOf(person);
+            return TypedResults.Ok(SiteView.Of(application, application.Sites[site], who, BrowserLanguage.Of(request, application), await records.FindOwnAsync(who, cancel)));
+        });
         api.MapRecords();
     }
 

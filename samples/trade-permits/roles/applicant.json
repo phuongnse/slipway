@@ -4,10 +4,39 @@
       "entity": "application",
       "may": ["read"],
       "only": "belongsTo(company)",
-      "fields": ["number", "company", "programme", "status", "reason", "lines"]
+      "fields": ["number", "company", "programme", "status", "missing", "reason", "lines"]
+    },
+    {
+      "entity": "application",
+      "may": ["create"],
+      "only": "belongsTo(company)",
+      "fields": ["company", "programme", "lines"]
+    },
+    {
+      "entity": "application",
+      "may": ["update"],
+      "only": "belongsTo(company) and status == 'incomplete'",
+      "fields": ["programme", "lines"]
+    },
+    {
+      "entity": "permit",
+      "may": ["read"],
+      "only": "belongsTo(company)",
+      "fields": [
+        "number",
+        "application",
+        "company",
+        "companyName",
+        "programme",
+        "programmeName",
+        "validFrom",
+        "validTo",
+        "lines"
+      ]
     },
     { "entity": "company", "may": ["read"], "only": "belongsTo(currentRecord())" },
     { "entity": "programme", "may": ["read"] },
     { "entity": "product", "may": ["read"] }
-  ]
+  ],
+  "workflows": ["resubmit"]
 }
