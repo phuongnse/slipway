@@ -12,15 +12,25 @@ namespace Slipway.Server.Data;
 /// </summary>
 public sealed class Releases
 {
-    /// <summary>What makes the table. "files" is an object with the text of each file by its path.</summary>
-    internal const string Table =
+    /// <summary>How many are on one page of the list.</summary>
+    public const int PageSize = 20;
+
+    /// <summary>What makes the table, after those of <see cref="Accounts"/>. "files" is an object with the text of each file by its path.</summary>
+    internal static readonly IReadOnlyList<string> Tables =
+    [
         """
         CREATE TABLE IF NOT EXISTS slipway.release (
             application text, number integer, at timestamptz NOT NULL DEFAULT now(), files jsonb NOT NULL, PRIMARY KEY (application, number))
-        """;
+        """,
+        // Who made it in Studio, or nothing when a command did.
+        "ALTER TABLE slipway.release ADD COLUMN IF NOT EXISTS person uuid REFERENCES slipway.person",
+    ];
 
     /// <summary>Asks which is the newest release of an application, with one look into the key of the table. <see cref="MarkAsync"/> reads the answer.</summary>
     internal const string NewestMark = "SELECT number, at FROM slipway.release WHERE application = $1 ORDER BY number DESC LIMIT 1";
+
+    // What Read reads.
+    private const string Columns = $"number, at, files::text, (SELECT name FROM {Accounts.Table} WHERE id = release.person)";
 
     private readonly string _application;
     private readonly NpgsqlDataSource _source;
@@ -41,6 +51,26 @@ public sealed class Releases
         {
             yield return Read(reader);
         }
+    }
+
+    /// <param name="page">Which page, from 0.</param>
+    /// <returns>A page of them, the newest first, each with the one before it, and how many there are on all pages.</returns>
+    public async Task<(IReadOnlyList<(Release Release, Release? Before)> Releases, long Total)> PageAsync(int page, CancellationToken cancel = default)
+    {
+        await using var connection = await _source.OpenConnectionAsync(cancel);
+        await using var count = new NpgsqlCommand("SELECT count(*) FROM slipway.release WHERE application = $1", connection) { Parameters = { new() { Value = _application } } };
+        var total = (long)(await count.ExecuteScalarAsync(cancel))!;
+        // One more, since the last of the page has one before it too.
+        await using var command = Select(connection, _application, $"ORDER BY number DESC LIMIT {PageSize + 1} OFFSET $2");
+        command.Parameters.Add(new() { Value = (long)page * PageSize });
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        var found = new List<Release>();
+        while (await reader.ReadAsync(cancel))
+        {
+            found.Add(Read(reader));
+        }
+
+        return ([.. found.Take(PageSize).Select((release, index) => (release, found.ElementAtOrDefault(index + 1)))], total);
     }
 
     public async Task<Release?> NewestAsync(CancellationToken cancel = default)
@@ -67,17 +97,21 @@ public sealed class Releases
         return await OneAsync(command, cancel);
     }
 
-    internal static async Task<Release> AddAsync(NpgsqlConnection connection, string application, int number, IReadOnlyDictionary<string, string> files, CancellationToken cancel)
+    internal static async Task<Release> AddAsync(NpgsqlConnection connection, string application, int number, IReadOnlyDictionary<string, string> files, Guid? by, CancellationToken cancel)
     {
-        await using var command = new NpgsqlCommand("INSERT INTO slipway.release (application, number, files) VALUES ($1, $2, $3::jsonb) RETURNING number, at, files::text", connection)
+        await using var command = new NpgsqlCommand(
+            $"""
+            WITH added AS (INSERT INTO slipway.release (application, number, files, person) VALUES ($1, $2, $3::jsonb, $4) RETURNING *)
+            SELECT {Columns} FROM added release
+            """, connection)
         {
-            Parameters = { new() { Value = application }, new() { Value = number }, new() { Value = JsonSerializer.Serialize(files) } },
+            Parameters = { new() { Value = application }, new() { Value = number }, new() { Value = JsonSerializer.Serialize(files) }, new() { Value = (object?)by ?? DBNull.Value } },
         };
         return (await OneAsync(command, cancel))!;
     }
 
     private static NpgsqlCommand Select(NpgsqlConnection connection, string application, string which) =>
-        new($"SELECT number, at, files::text FROM slipway.release WHERE application = $1 {which}", connection) { Parameters = { new() { Value = application } } };
+        new($"SELECT {Columns} FROM slipway.release WHERE application = $1 {which}", connection) { Parameters = { new() { Value = application } } };
 
     private static async Task<Release?> OneAsync(NpgsqlCommand command, CancellationToken cancel)
     {
@@ -86,12 +120,13 @@ public sealed class Releases
     }
 
     private static Release Read(NpgsqlDataReader reader) =>
-        new(reader.GetInt32(0), reader.GetFieldValue<DateTimeOffset>(1), JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(2))!);
+        new(reader.GetInt32(0), reader.GetFieldValue<DateTimeOffset>(1), JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(2))!, reader.IsDBNull(3) ? null : reader.GetString(3));
 }
 
 /// <param name="Number">They count up from 1 in each application.</param>
 /// <param name="Files">The text of each file, by its path.</param>
-public sealed record Release(int Number, DateTimeOffset At, IReadOnlyDictionary<string, string> Files)
+/// <param name="By">What whoever made it in Studio is called now, or null when a command did.</param>
+public sealed record Release(int Number, DateTimeOffset At, IReadOnlyDictionary<string, string> Files, string? By)
 {
     public ReleaseMark Mark => new(Number, At);
 

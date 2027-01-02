@@ -13,7 +13,7 @@ namespace Slipway.Server.Data;
 internal static class History
 {
     /// <summary>
-    /// What makes its table, after those of <see cref="People"/>. An entry has the version that its record got by the
+    /// What makes its table, after those of <see cref="Accounts"/>. An entry has the version that its record got by the
     /// change. The first is the one that added it, except for a record that is older than this table.
     /// </summary>
     public static readonly IReadOnlyList<string> Tables =

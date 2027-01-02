@@ -29,7 +29,7 @@ public sealed class IssuingTests : IAsyncLifetime
         _database = await Postgres.NewDatabaseAsync();
         _opened = await Database.OpenAsync(_database, Cancel);
         await Companies.MeetAsync(_database);
-        _second = new Person(await _opened.PeopleOf(_application).MeetAsync("issuer", "2", "Somebody else", Cancel), "Somebody else", _first.Roles);
+        _second = new Person(await _opened.Accounts.MeetAsync("issuer", "2", "Somebody else", Cancel), "Somebody else", _first.Roles);
         _records = await _opened.FitAsync(_application, Cancel);
         _acme = await CompanyAsync("A", "Acme", 90);
         _bolt = await CompanyAsync("B", "Bolt", 1);

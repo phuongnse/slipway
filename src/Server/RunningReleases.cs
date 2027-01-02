@@ -1,5 +1,3 @@
-using System.Diagnostics;
-using Microsoft.AspNetCore.DataProtection;
 using Slipway.Model;
 using Slipway.Server.Data;
 
@@ -24,8 +22,23 @@ public sealed partial class RunningReleases(Database database, string name, ICon
     /// <summary>What the release that runs now consists of.</summary>
     public IServiceProvider Services => _running!.Services;
 
+    /// <param name="evenWithout">Whether to go on also when the newest release cannot be used. Then everybody is told so until there is one that can.</param>
     /// <exception cref="RefusedApplicationException">The newest release cannot be used.</exception>
-    public async Task StartAsync() => _running = await TakeUpAsync();
+    public async Task StartAsync(bool evenWithout)
+    {
+        if (!evenWithout)
+        {
+            _running = await TakeUpAsync();
+            return;
+        }
+
+        _running = RunningRelease.None(name, services);
+        if (await TryTakeUpAsync(await database.NewestOfAsync(name)) is { } release)
+        {
+            await _running.LeaveAsync();
+            _running = release;
+        }
+    }
 
     public async Task ServeAsync(HttpContext context)
     {
@@ -62,13 +75,13 @@ public sealed partial class RunningReleases(Database database, string name, ICon
         _one.Dispose();
     }
 
-    /// <returns>The newest release, or the last one that could be used when the newest cannot. Whoever gets it has to leave it.</returns>
+    /// <returns>The newest release, or the last one that could be used, if any, when the newest cannot. Whoever gets it has to leave it.</returns>
     private async Task<(RunningRelease Release, bool IsUsable)> EnterAsync()
     {
         while (true)
         {
             var newest = await database.NewestOfAsync(name);
-            if (_running is { } running && running.Release == newest)
+            if (_running is { IsUsable: true } running && running.Release == newest)
             {
                 if (running.TryEnter())
                 {
@@ -84,7 +97,7 @@ public sealed partial class RunningReleases(Database database, string name, ICon
                 // Somebody may have taken it up in the meantime, or an even newer one. Nobody else can do that from here on.
                 newest = await database.NewestOfAsync(name);
                 var before = _running!;
-                if (before.Release == newest)
+                if (before.IsUsable && before.Release == newest)
                 {
                     continue;
                 }
@@ -116,7 +129,15 @@ public sealed partial class RunningReleases(Database database, string name, ICon
         {
             if (_told != newest)
             {
-                CannotBeUsed(log, newest.Number, name, refused.Message);
+                if (newest == default)
+                {
+                    NothingToUse(log, name, refused.Message);
+                }
+                else
+                {
+                    CannotBeUsed(log, newest.Number, name, refused.Message);
+                }
+
                 _told = newest;
             }
 
@@ -142,6 +163,9 @@ public sealed partial class RunningReleases(Database database, string name, ICon
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Release {Release} of {Application} cannot be used, and nobody can use the application here until that is corrected. {Why}")]
     private static partial void CannotBeUsed(ILogger log, int release, string application, string why);
+
+    [LoggerMessage(Level = LogLevel.Error, Message = "Nobody can use {Application} here until it is released. {Why}")]
+    private static partial void NothingToUse(ILogger log, string application, string why);
 }
 
 /// <summary>
@@ -159,26 +183,37 @@ internal sealed class RunningRelease
 
     /// <param name="server">What the whole server has, which every release gets from there.</param>
     public RunningRelease(ReleasedApplication released, IReadOnlyDictionary<string, SignInSettings> signIns, IServiceProvider server)
+        : this(released.Application, released, signIns, server)
     {
-        Release = released.Release;
-        var environment = server.GetRequiredService<IWebHostEnvironment>();
-        var services = new ServiceCollection();
-        services.AddSingleton(server.GetRequiredService<ILoggerFactory>());
-        services.AddSingleton(server.GetRequiredService<DiagnosticListener>());
-        services.AddSingleton<IHostEnvironment>(environment);
-        services.AddLogging();
-        services.AddRouting();
-        services.AddSingleton(released.Application);
-        services.AddSingleton(released.Records);
-        services.AddSingleton(released.People);
-        services.AddSignIns(released.Application, signIns);
-        // Last, so that it counts. With keys of its own, a release could not read the cookies that another one wrote.
-        services.AddSingleton(server.GetRequiredService<IDataProtectionProvider>());
-        services.AddAuthorization();
-        services.AddApi();
-        services.AddScreen(environment.WebRootPath);
-        _services = services.BuildServiceProvider();
+    }
 
+    private RunningRelease(Application application, ReleasedApplication? released, IReadOnlyDictionary<string, SignInSettings> signIns, IServiceProvider server)
+    {
+        _services = Inside.ServicesOf(server, "/", application.Languages[0], services =>
+        {
+            services.AddSingleton(application);
+            services.AddSignIns(application, signIns);
+            if (released is not null)
+            {
+                services.AddSingleton(released.Records);
+                services.AddSingleton(released.People);
+            }
+        });
+        var closed = new ApplicationBuilder(_services);
+        closed.UsePolicy();
+        closed.UseRouting();
+        // Whoever signs out is signed out, whatever else happens.
+        closed.UseEndpoints(addresses => addresses.MapSignOut(application, isUsable: false));
+        closed.Run(Screen.SayNotUsableAsync);
+        _refuse = closed.Build();
+        if (released is null)
+        {
+            _serve = _refuse;
+            return;
+        }
+
+        Release = released.Release;
+        IsUsable = true;
         var app = new ApplicationBuilder(_services);
         app.UsePolicy();
         // Before an address is looked for, since the one of an old page can be gone.
@@ -188,19 +223,20 @@ internal sealed class RunningRelease
         app.UseAuthorization();
         app.UseEndpoints(addresses =>
         {
-            addresses.MapScreen(released.Application);
-            addresses.MapApi(released.Application);
+            addresses.MapScreen(application);
+            addresses.MapApi(application);
         });
         _serve = app.Build();
-
-        var closed = new ApplicationBuilder(_services);
-        closed.UsePolicy();
-        closed.UseRouting();
-        // Whoever signs out is signed out, whatever else happens.
-        closed.UseEndpoints(addresses => addresses.MapSignOut(released.Application, isUsable: false));
-        closed.Run(Screen.SayNotUsableAsync);
-        _refuse = closed.Build();
     }
+
+    /// <summary>For a server that has had no release yet that it could use. It only signs people out, and says so to everybody else.</summary>
+    public static RunningRelease None(string application, IServiceProvider server) => new(
+        new Application(application, ["en"], TimeZoneInfo.Utc, new Dictionary<string, Entity>(), new Dictionary<string, Workflow>(), new Dictionary<string, Page>(),
+            new Dictionary<string, Role>(), new Dictionary<string, Model.SignIn>(), new Dictionary<string, Site>()),
+        null, new Dictionary<string, SignInSettings>(), server);
+
+    /// <summary>Whether it is one at all.</summary>
+    public bool IsUsable { get; }
 
     public ReleaseMark Release { get; }
 
@@ -230,18 +266,5 @@ internal sealed class RunningRelease
     }
 
     /// <param name="isUsable">Otherwise it only signs people out and else says that the application cannot be used, since a newer release cannot be.</param>
-    public async Task ServeAsync(HttpContext context, bool isUsable)
-    {
-        var ofServer = context.RequestServices;
-        await using var scope = _services.CreateAsyncScope();
-        context.RequestServices = scope.ServiceProvider;
-        try
-        {
-            await (isUsable ? _serve : _refuse)(context);
-        }
-        finally
-        {
-            context.RequestServices = ofServer;
-        }
-    }
+    public Task ServeAsync(HttpContext context, bool isUsable) => Inside.ServeAsync(_services, isUsable ? _serve : _refuse, context);
 }

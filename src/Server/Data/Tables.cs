@@ -65,7 +65,8 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
                 // Before the dot stands the entity whose rows they are, and that one can still be there.
                 var entity = name.Split('.')[0];
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(entity), name != entity && application.Entities.ContainsKey(entity) ? "/rows" : "",
-                    $"The database has a table for \"{name}\" with something in it, and the application no longer has it: {held}. Bring it back, or remove the table {sql.Table(name)} yourself."));
+                    $"The database has a table for \"{name}\" with something in it, and the application no longer has it: {held}. Bring it back, or remove the table {sql.Table(name)} yourself.")
+                { Stuck = StuckAt(name, null, StuckWhy.Gone, held) });
                 continue;
             }
 
@@ -78,10 +79,15 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
                 }
 
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(table.Entity), $"{table.Place}/fields",
-                    $"The database has {(table.IsOfRows ? "rows" : "records")} with a value in \"{column}\", and the application no longer has it: {held}. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(name)} yourself."));
+                    $"The database has {(table.IsOfRows ? "rows" : "records")} with a value in \"{column}\", and the application no longer has it: {held}. Bring it back, or remove the column {Sql.Column(column)} of {sql.Table(name)} yourself.")
+                { Stuck = StuckAt(name, column, StuckWhy.Gone, held) });
             }
         }
     }
+
+    /// <param name="table">The entity, or before and after a dot the entity and the rows.</param>
+    private static Stuck StuckAt(string table, string? field, StuckWhy why, long? count, string? limit = null) =>
+        table.Split('.') is [var entity, var rows] ? new(why, entity, rows, field, count, limit) : new(why, table, null, field, count, limit);
 
     /// <returns>How many there are in a table. Nobody can add another one before this is over.</returns>
     private async Task<long> CountAsync(string table, string which, CancellationToken cancel)
@@ -110,7 +116,8 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
         foreach (var (index, field) in table.Fields.Index().Where(field => !Fits(field.Item, columns)))
         {
             _problems.Add(new Problem(ProblemCode.Database, FileOf(table.Entity), $"{table.Place}/fields/{index}/type",
-                $"The database keeps \"{field.Name}\" as {columns![field.Name]}, and this type needs {TypeOf(field.Type)}. Take the change back, or remove the column {Sql.Column(field.Name)} of {sql.Table(table.Name)} yourself."));
+                $"The database keeps \"{field.Name}\" as {columns![field.Name]}, and this type needs {TypeOf(field.Type)}. Take the change back, or remove the column {Sql.Column(field.Name)} of {sql.Table(table.Name)} yourself.")
+            { Stuck = StuckAt(table.Name, field.Name, StuckWhy.OtherType, null) });
         }
     }
 
@@ -164,7 +171,8 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
             if (await CountAsync(kept.Name, rule.Broken, cancel) is > 0 and var count)
             {
                 _problems.Add(new Problem(ProblemCode.Database, FileOf(kept.Entity), place,
-                    $"The database has {(kept.IsOfRows ? "rows" : "records")} that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct them, then set it again."));
+                    $"The database has {(kept.IsOfRows ? "rows" : "records")} that break the rules of \"{field}\", {rule.Says}: {count}. Take the rule back, correct them, then set it again.")
+                { Stuck = StuckAt(kept.Name, field, rule.Why, count, rule.Limit) });
             }
             else if (_problems.Count == 0)
             {

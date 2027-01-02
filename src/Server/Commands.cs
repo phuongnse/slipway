@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Globalization;
 using Slipway.Model;
 using Slipway.Server.Data;
@@ -5,8 +6,9 @@ using Slipway.Server.Data;
 namespace Slipway.Server;
 
 /// <summary>
-/// What the program does instead of serving when it is started with words. They release an application, and give and
-/// take roles. Whoever has the settings of an installation may do that, so the first release and the first role come this way.
+/// What the program does instead of serving when it is started with words. They release an application, and say who has
+/// which roles in it and which rights in Studio. Whoever has the settings of an installation may do that, so the first
+/// of each comes this way.
 /// </summary>
 internal static class Commands
 {
@@ -16,9 +18,11 @@ internal static class Commands
           releases                 lists the releases with what changed in each
           back <number>            releases the files of an earlier release again
           export <number> <folder> writes the files of a release into a new folder
-          people                   lists everybody who has signed in, with the roles given to them and where they sign in
+          people                   lists everybody who has signed in, with what was given to them and where they sign in
           give <role> <person>     gives somebody a role
           take <role> <person>     takes a role away
+          allow <right> <person>   lets somebody do something in Studio: change or release
+          disallow <right> <person> takes that right away
           describe                 writes what the browser can ask for, in OpenAPI
         A person is a name or an id from that list. Somebody has to sign in once before Slipway knows them.
         """;
@@ -33,7 +37,7 @@ internal static class Commands
             return 0;
         }
 
-        if (words is not (["release" or "back", _] or ["releases" or "people"] or ["export" or "give" or "take", _, _]))
+        if (words is not (["release" or "back", _] or ["releases" or "people"] or ["export" or "give" or "take" or "allow" or "disallow", _, _]))
         {
             return await RefuseAsync(Usage);
         }
@@ -59,7 +63,10 @@ internal static class Commands
             ["releases"] => await ListAsync(releases, application),
             ["export", var number, var to] => await ExportAsync(releases, application, number, to),
             ["back", var number] => await GoBackAsync(settings, releases, application, number),
-            _ => await OfPeopleAsync(database, releases, application, words),
+            ["people"] => await ListAsync(database.Accounts, application),
+            ["allow" or "disallow", var right, var person] => await AllowAsync(database, application, words[0] == "allow", right, person),
+            [var command, var role, var person] => await GiveAsync(database, releases, application, command == "give", role, person),
+            _ => throw new UnreachableException(),
         };
     }
 
@@ -84,15 +91,8 @@ internal static class Commands
     /// <param name="wrong">Everything that is wrong with the files. There is no application then.</param>
     private static async Task<int> ReleaseAsync(IConfiguration settings, Application? application, IReadOnlyDictionary<string, string> files, IReadOnlyList<Problem> wrong)
     {
-        var problems = wrong.ToList();
+        var problems = Settings.ProblemsOf(settings, application, wrong);
         var address = Settings.Database(settings, problems);
-        if (application is not null)
-        {
-            // Or there would be a release that cannot start here.
-            Settings.IsFor(settings, application, problems);
-            Settings.SignIns(settings, application, problems);
-        }
-
         try
         {
             if (application is null || address is null || problems.Count > 0)
@@ -159,18 +159,32 @@ internal static class Commands
             .Where(kind => kind.Item2.Count > 0).Select(kind => $"{kind.Item1} {string.Join(", ", kind.Item2)}"));
     }
 
-    private static async Task<int> OfPeopleAsync(Database database, Releases releases, string application, string[] words)
+    private static async Task<int> ListAsync(Accounts accounts, string application)
+    {
+        foreach (var person in await accounts.ListAsync(application))
+        {
+            await Console.Out.WriteLineAsync(Describe(person));
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> GiveAsync(Database database, Releases releases, string application, bool give, string role, string name)
     {
         while (true)
         {
             var release = await releases.NewestAsync();
             var read = Release.Read(application, release);
+            // A role that the application no longer has can still be taken away.
+            if (give && !read.Roles.ContainsKey(role))
+            {
+                return await RefuseAsync($"The application has no role \"{role}\". It has: {string.Join(", ", read.Roles.Keys.Order(StringComparer.Ordinal))}.");
+            }
+
             var people = database.PeopleOf(read, release!.Mark);
             try
             {
-                return words is [var command, var role, var name]
-                    ? await ChangeAsync(read, people, command == "give", role, name)
-                    : await ListAsync(people);
+                return await ChangeAsync(database, application, name, give, $"the role {role}", person => give ? people.GiveAsync(person, role) : people.TakeAsync(person, role));
             }
             catch (OldReleaseException)
             {
@@ -179,45 +193,48 @@ internal static class Commands
         }
     }
 
-    private static async Task<int> ListAsync(People people)
+    /// <summary>This asks for no release, so somebody can be let in who is to put a broken one right.</summary>
+    private static async Task<int> AllowAsync(Database database, string application, bool allow, string right, string name)
     {
-        foreach (var person in await people.ListAsync())
+        var rights = Enum.GetValues<StudioRight>().ToDictionary(StudioRights.NameOf);
+        if (!rights.TryGetValue(right, out var one))
         {
-            await Console.Out.WriteLineAsync(Describe(person));
+            return await RefuseAsync($"Studio has no right \"{right}\". It has: {string.Join(", ", rights.Keys)}.");
         }
 
-        return 0;
+        var all = database.RightsOf(application);
+        return await ChangeAsync(database, application, name, allow, $"the right to {right} {application} in Studio", person => allow ? all.AllowAsync(person, one) : all.DisallowAsync(person, one));
     }
 
-    private static async Task<int> ChangeAsync(Application application, People people, bool give, string role, string name)
+    /// <param name="give">Or take away.</param>
+    /// <param name="what">What they are given.</param>
+    /// <param name="change">Does it, and says whether that changed anything.</param>
+    private static async Task<int> ChangeAsync(Database database, string application, string name, bool give, string what, Func<Guid, Task<bool>> change)
     {
-        // A role that the application no longer has can still be taken away.
-        if (give && !application.Roles.ContainsKey(role))
-        {
-            return await RefuseAsync($"The application has no role \"{role}\". It has: {string.Join(", ", application.Roles.Keys.Order(StringComparer.Ordinal))}.");
-        }
-
-        var found = await people.FindAsync(name);
+        var found = await database.Accounts.FindAsync(application, name);
         if (found is not [var person])
         {
             return await RefuseAsync(found.Count == 0
-                ? $"Slipway does not know \"{name}\". Somebody has to sign in once before they can have a role."
+                ? $"Slipway does not know \"{name}\". Somebody has to sign in once before they can be given anything."
                 : $"More than one person is called \"{name}\". Say the id of the one you mean:{string.Concat(found.Select(one => $"{Environment.NewLine}{Describe(one)}"))}");
         }
 
-        var changed = give ? await people.GiveAsync(person.Id, role) : await people.TakeAsync(person.Id, role);
-        await Console.Out.WriteLineAsync((give, changed) switch
+        await Console.Out.WriteLineAsync((give, await change(person.Id)) switch
         {
-            (true, true) => $"{person.Name} has the role {role} now.",
-            (true, false) => $"{person.Name} had the role {role} already.",
-            (false, true) => $"{person.Name} no longer has the role {role}.",
-            (false, false) => $"{person.Name} did not have the role {role}.",
+            (true, true) => $"{person.Name} has {what} now.",
+            (true, false) => $"{person.Name} had {what} already.",
+            (false, true) => $"{person.Name} no longer has {what}.",
+            (false, false) => $"{person.Name} did not have {what}.",
         });
         return 0;
     }
 
-    private static string Describe(KnownPerson person) =>
-        $"{person.Id}  {person.Name}: {(person.Roles.Count == 0 ? "no role given" : string.Join(", ", person.Roles))}  ({person.Issuer})";
+    private static string Describe(KnownPerson person)
+    {
+        var roles = person.Roles.Count == 0 ? "no role given" : string.Join(", ", person.Roles);
+        var studio = person.Rights.Count == 0 ? "" : $"; in Studio: {string.Join(", ", person.Rights.Select(StudioRights.NameOf))}";
+        return $"{person.Id}  {person.Name}: {roles}{studio}  ({person.Issuer})";
+    }
 
     private static async Task<int> RefuseAsync(string why)
     {

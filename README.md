@@ -68,6 +68,22 @@ Which application, database and sign-in it uses stands in `src/Server/Properties
 
 **An installation from before there were releases** had a folder as that setting. Set the name instead, and then release the folder once. The records, the people and their roles stay as they are.
 
+## Studio
+
+Studio is where people look after an application, at `/studio`. So far it shows the releases: when each came, who released it and what it changed. Whoever may release can go back to an earlier one there, as with the command `back`.
+
+To try it, open http://localhost:5080/studio and sign in as `programme-keeper`. Nobody may do anything there at first, so give yourself the right to release, and load the page again:
+
+```sh
+dotnet run --project src/Server -- allow release programme-keeper
+```
+
+There are two rights, `release` and `change`. Whoever has one of them sees the releases, and nothing in Studio can be changed yet. `disallow` takes a right away again. These rights have nothing to do with the roles in the application: whoever looks after it does not see its records, and no role lets anybody into Studio.
+
+Where people sign in to Studio, you say when you start Slipway, with the settings `studio:address`, `studio:client`, `studio:secret` and, if you need it, `studio:requires`. They mean the same as those of a sign-in below. The addresses to register there end with `/studio-signin` and `/studio-signout-callback`. Without these settings there is no Studio.
+
+With Studio, Slipway starts also when the newest release cannot be used, or when nothing is released yet. Everybody is told then that the application cannot be used, and the log says why. Somebody who may release can go back from it in Studio.
+
 ## Where people sign in
 
 Slipway keeps no passwords. People sign in where they have an account already, such as Google Workspace, Microsoft Entra ID or a Keycloak of your own. It has to speak OpenID Connect.

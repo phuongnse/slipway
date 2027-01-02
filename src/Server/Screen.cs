@@ -1,4 +1,5 @@
 using System.Net.Mime;
+using System.Security.Claims;
 using System.Security.Cryptography;
 using System.Text.Encodings.Web;
 using Slipway.Model;
@@ -26,8 +27,14 @@ internal static class Screen
     public static bool IsForApi(HttpRequest request) => request.Path.StartsWithSegments("/api");
 
     /// <param name="folder">Where the browser's part is.</param>
-    public static void AddScreen(this IServiceCollection services, string folder) =>
-        services.AddSingleton(new Shell(File.ReadAllText(Path.Combine(folder, "index.html"))));
+    /// <param name="beginning">The address to which its pages lead when there is nowhere else to go.</param>
+    /// <param name="language">In which they are when Slipway speaks none of the browser.</param>
+    public static void AddScreen(this IServiceCollection services, string folder, string beginning, string language) =>
+        services.AddSingleton(new Shell(File.ReadAllText(Path.Combine(folder, "index.html")), beginning, language));
+
+    public static string BeginningOf(HttpContext context) => ShellOf(context).Beginning;
+
+    public static string LanguageOf(HttpContext context) => ShellOf(context).Language;
 
     /// <summary>
     /// Whatever gets into a page, it runs nothing from elsewhere and sends nothing there. And no other site can show
@@ -67,9 +74,11 @@ internal static class Screen
             }
         }
 
-        // Also where something is only taken, such as signing out from a site that is gone.
-        app.MapGet("/{**other}", SayNothingThereAsync);
+        app.MapNothingElse();
     }
+
+    /// <summary>Tells people who open any other address that there is nothing, also where something is only taken, such as signing out.</summary>
+    public static void MapNothingElse(this IEndpointRouteBuilder app) => app.MapGet("/{**other}", SayNothingThereAsync);
 
     /// <summary>
     /// Signing out, from the page of any site, also one that the release does not have, since the page can be from before.
@@ -83,7 +92,7 @@ internal static class Screen
     public static Task SayAsync(HttpContext context, int status, Func<Words, (string What, string Link)> say) => SayAsync(context, status, words =>
     {
         var (what, link) = say(words);
-        return (what, [(link, "/")]);
+        return (what, [(link, BeginningOf(context))]);
     });
 
     /// <summary>The same with links that lead elsewhere than to the beginning.</summary>
@@ -144,8 +153,9 @@ internal static class Screen
             return SayAsync(context, StatusCodes.Status200OK, words => (words.WhereTo, sites.Select(site => (site.Value.Label[language], $"{PathOf(application.Name)}/{site.Key}"))));
         }
 
-        return WhenSignedInAsync(context, sites[0].Value.SignIn, person =>
+        return WhenSignedInAsync(context, sites[0].Value.SignIn, known =>
         {
+            var person = SignIn.PersonOf(known);
             var release = context.RequestServices.GetRequiredService<Records>().Release;
             // The page of a site says so to somebody who has no use of it yet.
             var first = sites.Select(site => SiteView.Of(release, application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
@@ -155,8 +165,11 @@ internal static class Screen
         });
     }
 
-    // The way back is the address that was asked for, which begins with that of this application. A link cannot name another.
-    private static async Task WhenSignedInAsync(HttpContext context, string signIn, Func<Person, Task> go)
+    /// <summary>
+    /// Goes on with whoever has signed in, or leads to where that is done. The way back is the address that was asked for,
+    /// which is one of Slipway. A link cannot name another.
+    /// </summary>
+    public static async Task WhenSignedInAsync(HttpContext context, string signIn, Func<ClaimsPrincipal, Task> go)
     {
         if (await SignIn.KnowAsync(context, signIn) is not { } known)
         {
@@ -169,15 +182,17 @@ internal static class Screen
     }
 
     /// <param name="said">What the page is to show, or nothing when it shows the site of its address.</param>
-    private static Task ShowAsync(HttpContext context, string said = "")
+    public static Task ShowAsync(HttpContext context, string said = "")
     {
         // Each answer has a code of its own, and the names of the other files change with their content. So nobody keeps this one.
         context.Response.Headers.CacheControl = "no-store";
         context.Response.ContentType = $"{MediaTypeNames.Text.Html}; charset=utf-8";
-        var html = context.RequestServices.GetRequiredService<Shell>().Html.Replace(StyleCode, (string)context.Items[StyleCode]!, StringComparison.Ordinal);
+        var html = ShellOf(context).Html.Replace(StyleCode, (string)context.Items[StyleCode]!, StringComparison.Ordinal);
         return context.Response.WriteAsync(html.Replace("</body>", $"{said}</body>", StringComparison.Ordinal), context.RequestAborted);
     }
 
+    private static Shell ShellOf(HttpContext context) => context.RequestServices.GetRequiredService<Shell>();
+
     /// <param name="Html">The one page of the browser's part, as scripts/build.sh has made it.</param>
-    private sealed record Shell(string Html);
+    private sealed record Shell(string Html, string Beginning, string Language);
 }

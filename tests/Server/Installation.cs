@@ -52,6 +52,12 @@ internal sealed class Installation : IAsyncDisposable
     public static async Task<Installation> StartSampleAsync() =>
         await StartAsync(_sample, null, OfCompanies(await Keycloak.CompaniesAsync()));
 
+    /// <returns>The settings of Studio, where people sign in with the same accounts as in the office.</returns>
+    public static string[] OfStudio(string address) => ["--studio:address", address, "--studio:client", "slipway", "--studio:secret", "only-for-trying"];
+
+    public static async Task<Installation> StartWithStudioAsync(params (string File, string Content)[] changes) =>
+        await StartAsync(null, OfStudio(await Keycloak.AddressAsync()), changes);
+
     /// <returns>The settings of the sign-in that the sample has for companies.</returns>
     public static string[] OfCompanies(string address) => [.. SignIn("companies", address), "--signIns:companies:claims:company", "company_code"];
 
@@ -82,7 +88,7 @@ internal sealed class Installation : IAsyncDisposable
         var (application, files, problems) = ApplicationFolder.Read(folder);
         Assert.Empty(problems);
         await using var database = await Slipway.Server.Data.Database.OpenAsync(address, TestContext.Current.CancellationToken);
-        await database.ReleaseAsync(application!, files, TestContext.Current.CancellationToken);
+        await database.ReleaseAsync(application!, files, cancel: TestContext.Current.CancellationToken);
     }
 
     private static async Task<Installation> StartAsync(string folder, string? signIn, string[] settings)
@@ -120,6 +126,22 @@ internal sealed class Installation : IAsyncDisposable
         foreach (var role in roles)
         {
             Assert.Equal(0, (await CommandAsync("give", role, account)).Code);
+        }
+
+        return browser;
+    }
+
+    /// <summary>Lets somebody into Studio who has these rights, and no others.</summary>
+    /// <returns>Their browser.</returns>
+    public async Task<Browser> InStudioAsync(string account, params string[] rights)
+    {
+        var browser = new Browser(Address);
+        browser.Http.DefaultRequestHeaders.Add("Accept-Language", "en");
+        using var page = await browser.SignInAsync(account, "/studio");
+        Assert.Equal(new Uri(Address, $"/studio/{NameOf(_folder)}/releases"), page.RequestMessage!.RequestUri);
+        foreach (var right in rights)
+        {
+            Assert.Equal(0, (await CommandAsync("allow", right, account)).Code);
         }
 
         return browser;

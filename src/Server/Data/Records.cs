@@ -603,7 +603,7 @@ public sealed class Records
     {
         if (to is null)
         {
-            return (People.Table, "id", $"{table}.name");
+            return (Accounts.Table, "id", $"{table}.name");
         }
 
         var text = TextOf(to, table);

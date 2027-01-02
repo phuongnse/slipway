@@ -26,6 +26,24 @@ public sealed class CommandsTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task A_right_in_studio_is_allowed_and_taken_also_while_no_release_can_be_used()
+    {
+        await KnowAsync("a", "b");
+        await _slipway.RunSqlAsync("UPDATE slipway.release SET files = '{}'");
+
+        await DoneAsync("allow", "release", "b");
+        await DoneAsync("allow", "change", "b");
+        await DoneAsync("allow", "change", "b");
+        Assert.Equal(["a: no role given", "b: no role given; in Studio: change, release"], await PeopleAsync());
+
+        await DoneAsync("disallow", "release", "b");
+        Assert.Equal(["a: no role given", "b: no role given; in Studio: change"], await PeopleAsync());
+
+        Assert.Contains("change, release", await RefusedAsync("allow", "programme-keeper", "b"), StringComparison.Ordinal);
+        Assert.Contains("\"c\"", await RefusedAsync("allow", "change", "c"), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public async Task Of_two_people_with_the_same_name_the_id_says_who_is_meant()
     {
         await KnowAsync("a", "a");

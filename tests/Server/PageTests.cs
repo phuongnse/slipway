@@ -66,9 +66,10 @@ public sealed partial class PageTests : IAsyncLifetime
     [InlineData("apps")]
     [InlineData("assets")]
     [InlineData("signin-officers")]
+    [InlineData("studio")]
     public async Task An_application_may_have_any_name(string name)
     {
-        await using var slipway = await Installation.StartAsync(changes: ("application.json", $$"""{ "name": "{{name}}", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }"""));
+        await using var slipway = await Installation.StartWithStudioAsync(("application.json", $$"""{ "name": "{{name}}", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }"""));
         using var keeper = await slipway.SignedInAsync("programme-keeper", "programme-keeper");
 
         using var page = await keeper.Http.GetAsync("/", TestContext.Current.CancellationToken);
