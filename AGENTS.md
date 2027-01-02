@@ -14,7 +14,7 @@ scripts/lint.sh
 scripts/test.sh
 ```
 
-The name of a test is a sentence with underscores that says what is true: `An_address_that_does_not_exist_is_not_found`.
+The name of a test is a sentence with underscores that says what is true: `A_page_that_does_not_exist_is_not_found`.
 
 ## Rules
 

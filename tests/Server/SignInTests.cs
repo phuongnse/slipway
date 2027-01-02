@@ -5,7 +5,7 @@ namespace Slipway.Tests.Server;
 
 public sealed class SignInTests : IAsyncLifetime
 {
-    private const string Companies = "/api/permits/office/records/company";
+    private const string Companies = "/api/apps/permits/office/records/company";
 
     private Installation _slipway = null!;
 
@@ -63,7 +63,7 @@ public sealed class SignInTests : IAsyncLifetime
         using var officer = await _slipway.SignedInAsync("officer", "officer");
 
         // It leads through Keycloak back to the page, and that to the sign-in, which asks for the password again.
-        using var left = await officer.Http.PostAsync("/permits/office/sign-out", null, Cancel);
+        using var left = await officer.Http.PostAsync("/apps/permits/office/sign-out", null, Cancel);
 
         Assert.NotEqual(_slipway.Address.Authority, left.RequestMessage!.RequestUri!.Authority);
         Assert.Contains("type=\"password\"", await left.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
@@ -79,7 +79,7 @@ public sealed class SignInTests : IAsyncLifetime
         copy.DefaultRequestHeaders.Add("Cookie", officer.Cookies.GetCookieHeader(_slipway.Address));
         Assert.Equal(HttpStatusCode.OK, await AskAsync(copy));
 
-        using var left = await officer.Http.PostAsync("/permits/office/sign-out", null, Cancel);
+        using var left = await officer.Http.PostAsync("/apps/permits/office/sign-out", null, Cancel);
 
         Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(copy));
         Assert.Equal(HttpStatusCode.OK, await AskAsync(elsewhere.Http));
@@ -92,10 +92,10 @@ public sealed class SignInTests : IAsyncLifetime
         using var copy = new HttpClient(new SocketsHttpHandler { UseCookies = false }) { BaseAddress = _slipway.Address };
         copy.DefaultRequestHeaders.Add("Cookie", officer.Cookies.GetCookieHeader(_slipway.Address));
         Assert.Equal(HttpStatusCode.OK, await AskAsync(copy));
-        _slipway.CloseBrowsersThatAsk("/permits/office/sign-out");
+        _slipway.CloseBrowsersThatAsk("/apps/permits/office/sign-out");
 
         // Nobody is there to see the answer, whatever it is.
-        using var unseen = await copy.PostAsync("/permits/office/sign-out", null, Cancel);
+        using var unseen = await copy.PostAsync("/apps/permits/office/sign-out", null, Cancel);
 
         Assert.Equal(HttpStatusCode.Unauthorized, await AskAsync(copy));
     }
@@ -122,7 +122,7 @@ public sealed class SignInTests : IAsyncLifetime
 
         // Keycloak still knows the browser, so nobody has to enter anything.
         using var page = await officer.Http.GetAsync("/", Cancel);
-        Assert.Equal((HttpStatusCode.OK, new Uri(_slipway.Address, "/permits/office")), (page.StatusCode, page.RequestMessage!.RequestUri));
+        Assert.Equal((HttpStatusCode.OK, new Uri(_slipway.Address, "/apps/permits/office")), (page.StatusCode, page.RequestMessage!.RequestUri));
         Assert.Equal(HttpStatusCode.Forbidden, await AskAsync(officer.Http));
     }
 
@@ -143,7 +143,7 @@ public sealed class SignInTests : IAsyncLifetime
     {
         using var client = new HttpClient(new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false }) { BaseAddress = _slipway.Address };
         using var officer = await _slipway.SignedInAsync("officer");
-        using var left = new HttpRequestMessage(HttpMethod.Post, "/permits/office/sign-out");
+        using var left = new HttpRequestMessage(HttpMethod.Post, "/apps/permits/office/sign-out");
         left.Headers.Add("Cookie", officer.Cookies.GetCookieHeader(_slipway.Address));
 
         // The one that takes the cookie away has the same rules as the one that gave it.

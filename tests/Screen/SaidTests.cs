@@ -13,7 +13,7 @@ public class SaidTests
     public async Task People_choose_a_site_and_find_back_from_an_address_that_is_wrong()
     {
         await using var slipway = await Installation.StartSampleAsync();
-        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", width: Phone, address: "/trade-permits/companies");
+        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", width: Phone, address: "/apps/trade-permits/companies");
         var page = applicant.Page;
 
         await page.GotoAsync("/");
@@ -27,7 +27,7 @@ public class SaidTests
         await Expect(applicant.Button("Sign out")).ToBeVisibleAsync();
         applicant.HasNoComplaints();
 
-        await page.GotoAsync("/trade-permits/nowhere");
+        await page.GotoAsync("/apps/trade-permits/nowhere");
         await Expect(Heading(page, "There is no such page.")).ToBeVisibleAsync();
         await Expect(Sign(page)).ToBeVisibleAsync();
         await HasTheLookOfSlipwayAsync(page, "There is no such page.", "Go to the first page");
@@ -41,7 +41,7 @@ public class SaidTests
     {
         const string Refused = "Không dùng được tài khoản này vì nó không cho biết đúng một “Doanh nghiệp”.";
         await using var slipway = await Installation.StartSampleAsync();
-        await using var refused = await OpenPage.SignInAsync(slipway, "no-company", "vi-VN", Phone, "/trade-permits/companies");
+        await using var refused = await OpenPage.SignInAsync(slipway, "no-company", "vi-VN", Phone, "/apps/trade-permits/companies");
 
         await Expect(Heading(refused.Page, Refused)).ToBeVisibleAsync();
         await Expect(Sign(refused.Page)).ToBeVisibleAsync();

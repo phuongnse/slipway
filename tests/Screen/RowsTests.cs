@@ -52,7 +52,7 @@ public sealed class RowsTests : IAsyncLifetime
     public async Task What_is_wrong_stands_in_its_row_also_when_another_row_goes()
     {
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
-        await officer.Page.GotoAsync("/permits/office/permit/new");
+        await officer.Page.GotoAsync("/apps/permits/office/permit/new");
         await ChooseAsync(officer, 1, "C1");
         await officer.Page.GetByLabel("Days, row 1").FillAsync("1");
         await officer.Button("Add a row").ClickAsync();
@@ -82,7 +82,7 @@ public sealed class RowsTests : IAsyncLifetime
     {
         var permit = await Permits.AddAsync(_slipway, "C1", "C2", "C3", "C4");
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
-        await officer.Page.GotoAsync($"/permits/office/permit/{permit}/change");
+        await officer.Page.GotoAsync($"/apps/permits/office/permit/{permit}/change");
         // Here: 10 days for C1, no C2, 30 for C3, and 50 for C5, which is new.
         await officer.Page.GetByLabel("Days, row 1").FillAsync("10");
         await officer.Page.GetByLabel("Days, row 3").FillAsync("30");
@@ -121,7 +121,7 @@ public sealed class RowsTests : IAsyncLifetime
     {
         var permit = await Permits.AddAsync(_slipway, "C1", "C2");
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
-        await officer.Page.GotoAsync($"/permits/office/permit/{permit}/change");
+        await officer.Page.GotoAsync($"/apps/permits/office/permit/{permit}/change");
         await officer.Page.GetByLabel("Note").FillAsync("Urgent");
         await officer.Page.GetByLabel("Days, row 1").FillAsync("1500");
         await officer.Button("Remove, row 2").ClickAsync();
@@ -149,7 +149,7 @@ public sealed class RowsTests : IAsyncLifetime
             INSERT INTO slipway.history (record, version, application, entity, person, changes)
             SELECT '{{permit}}', n, 'permits', 'permit', person.id, jsonb_build_object('note', jsonb_build_object('old', NULL, 'new', 'Note ' || n)) FROM slipway.person, generate_series(1, 21) n
             """);
-        await officer.Page.GotoAsync($"/permits/office/permit/{permit}");
+        await officer.Page.GotoAsync($"/apps/permits/office/permit/{permit}");
 
         await Expect(Cells(officer, "History").Nth(2)).ToHaveTextAsync("Note: empty → Note 21");
         await officer.Page.GetByTitle("2", new() { Exact = true }).ClickAsync();
@@ -176,7 +176,7 @@ public sealed class RowsTests : IAsyncLifetime
     public async Task Whoever_leaves_with_something_entered_is_asked_first()
     {
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
-        await officer.Page.GotoAsync("/permits/office/permit/new");
+        await officer.Page.GotoAsync("/apps/permits/office/permit/new");
         var asked = 0;
         officer.Page.Dialog += async (_, dialog) =>
         {
@@ -207,7 +207,7 @@ public sealed class RowsTests : IAsyncLifetime
 
         foreach (var address in (string[])["new", $"{permit}/change"])
         {
-            await keeper.Page.GotoAsync($"/permits/office/permit/{address}");
+            await keeper.Page.GotoAsync($"/apps/permits/office/permit/{address}");
             await Expect(keeper.Page.GetByText("There is no such page, or it is not for you.")).ToBeVisibleAsync();
         }
     }

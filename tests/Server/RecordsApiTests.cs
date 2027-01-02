@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 
 public sealed class RecordsApiTests : IAsyncLifetime
 {
-    private const string Companies = "/api/permits/office/records/company";
+    private const string Companies = "/api/apps/permits/office/records/company";
 
     private Installation _slipway = null!;
     private Browser _keeper = null!;
@@ -121,12 +121,12 @@ public sealed class RecordsApiTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/api/other/office/records/company", HttpStatusCode.NotFound)]
-    [InlineData("/api/permits/office/records/product", HttpStatusCode.Forbidden)]
-    [InlineData("/api/permits/office/records/company?page=-1", HttpStatusCode.BadRequest)]
-    [InlineData("/api/permits/office/records/company?sort=colour", HttpStatusCode.UnprocessableEntity)]
-    [InlineData("/api/permits/office/records/company/00000000-0000-0000-0000-000000000000", HttpStatusCode.NotFound)]
-    [InlineData("/api/permits/shop", HttpStatusCode.NotFound)]
+    [InlineData("/api/apps/other/office/records/company", HttpStatusCode.NotFound)]
+    [InlineData("/api/apps/permits/office/records/product", HttpStatusCode.Forbidden)]
+    [InlineData("/api/apps/permits/office/records/company?page=-1", HttpStatusCode.BadRequest)]
+    [InlineData("/api/apps/permits/office/records/company?sort=colour", HttpStatusCode.UnprocessableEntity)]
+    [InlineData("/api/apps/permits/office/records/company/00000000-0000-0000-0000-000000000000", HttpStatusCode.NotFound)]
+    [InlineData("/api/apps/permits/shop", HttpStatusCode.NotFound)]
     public async Task An_address_with_a_mistake_gives_nothing(string address, HttpStatusCode expected)
     {
         using var answer = await _keeper.Http.GetAsync(address, Cancel);

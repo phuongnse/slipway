@@ -7,7 +7,7 @@ namespace Slipway.Tests.Server;
 /// <summary>What somebody gets to know and to do whose role lets them see only a part of the records.</summary>
 public sealed class PartialRightsTests : IAsyncLifetime
 {
-    private const string Api = "/api/permits/office/records";
+    private const string Api = "/api/apps/permits/office/records";
 
     private Installation _slipway = null!;
     private string _own = "";
@@ -60,7 +60,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
             """);
         Assert.Equal(["P1", "P2"], await CodesOfAsync());
 
-        async Task<List<string?>> CodesOfAsync() => [.. (await guest.Http.GetFromJsonAsync<JsonElement>("/api/permits/shop/records/paper?sort=code", Cancel))
+        async Task<List<string?>> CodesOfAsync() => [.. (await guest.Http.GetFromJsonAsync<JsonElement>("/api/apps/permits/shop/records/paper?sort=code", Cancel))
             .GetProperty("records").EnumerateArray().Select(paper => paper.GetProperty("values").GetProperty("code").GetString())];
     }
 
@@ -79,7 +79,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
         await using var disposed = slipway;
         using var signedIn = guest;
 
-        var site = await guest.Http.GetFromJsonAsync<JsonElement>("/api/permits/shop", Cancel);
+        var site = await guest.Http.GetFromJsonAsync<JsonElement>("/api/apps/permits/shop", Cancel);
 
         var company = site.GetProperty("recordPages")[0].GetProperty("content")[0].GetProperty("fields").EnumerateArray()
             .Single(field => field.GetProperty("name").GetString() == "company");
@@ -252,7 +252,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
     {
         using var agent = await _slipway.SignedInAsync("programme-keeper", "agent");
 
-        var site = await agent.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
+        var site = await agent.Http.GetFromJsonAsync<JsonElement>("/api/apps/permits/office", Cancel);
 
         // Which papers wait for a decision would tell who proposed them.
         Assert.Equal(["to-propose", "companies", "permits"], Names(site.GetProperty("pages")));
@@ -284,7 +284,7 @@ public sealed class PartialRightsTests : IAsyncLifetime
             .. more]);
         await slipway.RunSqlAsync($"""UPDATE "app-permits".company SET code = 'guests.example' WHERE code = '{Agents.Other}'""");
         var guest = new Browser(slipway.Address);
-        (await guest.SignInAsync("officer", "/permits/shop")).Dispose();
+        (await guest.SignInAsync("officer", "/apps/permits/shop")).Dispose();
         return (slipway, guest);
     }
 

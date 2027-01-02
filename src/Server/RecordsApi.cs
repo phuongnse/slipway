@@ -18,7 +18,7 @@ internal static class RecordsApi
 
     /// <summary>Tells a page of another release than this one that it is old, at whichever address it asks for something.</summary>
     public static void UseOfRelease(this IApplicationBuilder app, int release) => app.Use((context, next) =>
-        context.Request.Path.StartsWithSegments("/api")
+        Screen.IsForApi(context.Request)
             && context.Request.Headers.TryGetValue(OfRelease, out var shown) && shown != release.ToString(CultureInfo.InvariantCulture)
                 ? Tell(Refusal.NewRelease, []).ExecuteAsync(context)
                 : next(context));

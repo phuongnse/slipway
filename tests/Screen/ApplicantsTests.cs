@@ -10,7 +10,7 @@ public class ApplicantsTests
     public async Task Somebody_from_a_company_follows_its_applications_as_soon_as_it_is_there()
     {
         await using var slipway = await Installation.StartSampleAsync();
-        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", address: "/trade-permits/companies");
+        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", address: "/apps/trade-permits/companies");
         await Expect(applicant.Page.GetByText("“Company” DN-0001 is not here yet.")).ToBeVisibleAsync();
 
         await slipway.RunSqlAsync(
@@ -40,7 +40,7 @@ public class ApplicantsTests
             INSERT INTO "app-trade-permits".programme (_id, _version, name, direction, days) VALUES (gen_random_uuid(), 1, 'Coffee', 'export', 90);
             INSERT INTO "app-trade-permits".product (_id, _version, code, name) VALUES (gen_random_uuid(), 1, 'P', 'Beans')
             """);
-        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", address: "/trade-permits/companies");
+        await using var applicant = await OpenPage.SignInAsync(slipway, "first-company", address: "/apps/trade-permits/companies");
         var page = applicant.Page;
 
         // The company is there already, so nobody chooses it.

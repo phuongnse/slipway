@@ -11,9 +11,9 @@ namespace Slipway.Tests.Server;
 /// </summary>
 public sealed class ApplicantsTests : IAsyncLifetime
 {
-    private const string Site = "/trade-permits/companies";
+    private const string Site = "/apps/trade-permits/companies";
     private const string Records = $"/api{Site}/records";
-    private const string Office = "/api/trade-permits/office/records";
+    private const string Office = "/api/apps/trade-permits/office/records";
 
     private Installation _slipway = null!;
     private Browser _keeper = null!;
@@ -93,7 +93,7 @@ public sealed class ApplicantsTests : IAsyncLifetime
     [Fact]
     public async Task The_form_of_an_officer_begins_with_no_company()
     {
-        var site = await _keeper.Http.GetFromJsonAsync<JsonElement>("/api/trade-permits/office", Cancel);
+        var site = await _keeper.Http.GetFromJsonAsync<JsonElement>("/api/apps/trade-permits/office", Cancel);
 
         Assert.Equal(JsonValueKind.Null, BeginsIn(site, "company").ValueKind);
     }

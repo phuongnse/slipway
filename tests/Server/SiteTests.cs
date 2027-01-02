@@ -7,8 +7,8 @@ namespace Slipway.Tests.Server;
 
 public sealed partial class SiteTests : IAsyncLifetime
 {
-    private const string Office = "/api/permits/office";
-    private const string Companies = "/permits/office/companies";
+    private const string Office = "/api/apps/permits/office";
+    private const string Companies = "/apps/permits/office/companies";
 
     private Installation _slipway = null!;
 
@@ -82,7 +82,7 @@ public sealed partial class SiteTests : IAsyncLifetime
         Assert.Equal(0, site.GetProperty("pages").GetArrayLength());
         // The first address leads to the site all the same, which says so.
         using var page = await person.Http.GetAsync("/", Cancel);
-        Assert.Equal((HttpStatusCode.OK, "/permits/office"), (page.StatusCode, page.RequestMessage!.RequestUri!.AbsolutePath));
+        Assert.Equal((HttpStatusCode.OK, "/apps/permits/office"), (page.StatusCode, page.RequestMessage!.RequestUri!.AbsolutePath));
     }
 
     [Theory]
@@ -122,9 +122,9 @@ public sealed partial class SiteTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/permits/shop")]
-    [InlineData("/permits/office/products")]
-    [InlineData("/other/office/companies")]
+    [InlineData("/apps/permits/shop")]
+    [InlineData("/apps/permits/office/products")]
+    [InlineData("/apps/other/office/companies")]
     public async Task A_page_that_does_not_exist_is_not_found(string address)
     {
         using var officer = await _slipway.SignedInAsync("officer", "officer");

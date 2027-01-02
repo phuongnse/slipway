@@ -41,13 +41,41 @@ public sealed partial class PageTests : IAsyncLifetime
         Assert.True(answer.Headers.CacheControl?.NoStore);
     }
 
-    [Fact]
-    public async Task An_address_that_does_not_exist_is_not_found() =>
-        Assert.Equal(HttpStatusCode.NotFound, await AskAsync("/nothing-here"));
+    [Theory]
+    [InlineData("/apps/permits/shop")]
+    [InlineData("/apps/other/office")]
+    // Signing out is only sent there, so there is nothing to open once the site is gone.
+    [InlineData("/apps/permits/shop/sign-out")]
+    // Where the site was before its address began with /apps.
+    [InlineData("/permits/office/companies")]
+    public async Task A_page_that_does_not_exist_is_told_in_the_language_of_the_browser(string address) =>
+        await AssertSpeaksTheLanguageOfTheBrowserAsync(_officer, address, HttpStatusCode.NotFound);
 
     [Fact]
-    public async Task A_page_that_does_not_exist_is_told_in_the_language_of_the_browser() =>
-        await AssertSpeaksTheLanguageOfTheBrowserAsync(_officer, "/permits/shop", HttpStatusCode.NotFound);
+    public async Task A_program_that_asks_for_what_does_not_exist_gets_no_page()
+    {
+        using var answer = await _officer.Http.GetAsync("/api/nothing-here", TestContext.Current.CancellationToken);
+
+        Assert.Equal(HttpStatusCode.NotFound, answer.StatusCode);
+        Assert.Empty(await answer.Content.ReadAsStringAsync(TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>The words with which addresses of Slipway itself begin.</summary>
+    [Theory]
+    [InlineData("api")]
+    [InlineData("apps")]
+    [InlineData("assets")]
+    [InlineData("signin-officers")]
+    public async Task An_application_may_have_any_name(string name)
+    {
+        await using var slipway = await Installation.StartAsync(changes: ("application.json", $$"""{ "name": "{{name}}", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }"""));
+        using var keeper = await slipway.SignedInAsync("programme-keeper", "programme-keeper");
+
+        using var page = await keeper.Http.GetAsync("/", TestContext.Current.CancellationToken);
+        Assert.Equal((HttpStatusCode.OK, $"/apps/{name}/office/companies"), (page.StatusCode, page.RequestMessage!.RequestUri!.AbsolutePath));
+        using var records = await keeper.Http.GetAsync($"/api/apps/{name}/office/records/company", TestContext.Current.CancellationToken);
+        Assert.Equal(HttpStatusCode.OK, records.StatusCode);
+    }
 
     [Fact]
     public async Task A_sign_in_that_fails_ends_on_a_page_with_a_way_back_in_the_language_of_the_browser()
