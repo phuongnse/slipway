@@ -6,7 +6,7 @@ using Slipway.Model.Expressions;
 
 namespace Slipway.Model;
 
-/// <summary>Reads the folder of an application. This is the one place that says what its files look like.</summary>
+/// <summary>Reads the files of an application, and takes them out of a folder and back into one. This is the one place that says what they look like.</summary>
 public static partial class ApplicationFolder
 {
     private const string Settings = "application.json";
@@ -36,27 +36,74 @@ public static partial class ApplicationFolder
     // Strict, or a letter that is broken would be replaced without a word.
     private static readonly UTF8Encoding _utf8 = new(false, throwOnInvalidBytes: true);
 
-    /// <returns>The application, or everything that is wrong with it.</returns>
-    public static (Application? Application, IReadOnlyList<Problem> Problems) Read(string folder)
+    /// <returns>The application with the text of each of its files by the path in the folder, or everything that is wrong with it.</returns>
+    public static (Application? Application, IReadOnlyDictionary<string, string> Files, IReadOnlyList<Problem> Problems) Read(string folder)
     {
+        var texts = new Dictionary<string, string>();
         if (!Directory.Exists(folder))
         {
-            return (null, [new Problem(ProblemCode.Missing, "", "", $"There is no folder {Path.GetFullPath(folder)}.")]);
+            return (null, texts, [new Problem(ProblemCode.Missing, "", "", $"There is no folder {Path.GetFullPath(folder)}.")]);
         }
 
         var files = Directory.EnumerateFiles(folder, "*", SearchOption.AllDirectories)
             .Select(file => Path.GetRelativePath(folder, file).Replace(Path.DirectorySeparatorChar, '/'))
             // A name that begins with a dot is what the computer or git keeps, such as .DS_Store or .git.
             .Where(file => !file.Split('/').Any(part => part.StartsWith('.')))
-            .Order(StringComparer.Ordinal).ToList();
-        var reading = new Reading(folder, files);
+            .ToList();
+        // Each is read once, so the texts are the very ones that were checked.
+        var (application, problems) = Read(files, file => texts[file] = TextOf(Path.Combine(folder, file)));
+        return (application, texts, problems);
+    }
+
+    /// <param name="files">The text of each file, by its path in the folder.</param>
+    /// <returns>The application, or everything that is wrong with it.</returns>
+    public static (Application? Application, IReadOnlyList<Problem> Problems) Read(IReadOnlyDictionary<string, string> files) => Read(files.Keys, file => files[file]);
+
+    /// <summary>Writes files into a folder, as <see cref="Read(string)"/> gives them.</summary>
+    /// <param name="folder">It is made when it is not there, and has to be empty.</param>
+    /// <returns>Why nothing was written, or null.</returns>
+    public static Problem? Write(string folder, IReadOnlyDictionary<string, string> files)
+    {
+        if (File.Exists(folder) || (Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any()))
+        {
+            return new Problem(ProblemCode.Value, "", "", $"{Path.GetFullPath(folder)} is there and not empty. Name a folder that is not there yet.");
+        }
+
+        // No other path is that of a file of an application. One could lead out of the folder.
+        if (files.Keys.FirstOrDefault(file => !FileName().IsMatch(file)) is { } other)
+        {
+            return new Problem(ProblemCode.Unknown, other, "", "An application has no such file.");
+        }
+
+        Directory.CreateDirectory(folder);
+        foreach (var (file, text) in files)
+        {
+            var path = Path.Combine(folder, file);
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text, _utf8);
+        }
+
+        return null;
+    }
+
+    /// <exception cref="DecoderFallbackException">It is not written in UTF-8.</exception>
+    private static string TextOf(string path)
+    {
+        // Not File.ReadAllText: after a byte order mark it decodes in its own way, which is not strict.
+        ReadOnlySpan<byte> bytes = File.ReadAllBytes(path);
+        return _utf8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
+    }
+
+    private static (Application? Application, IReadOnlyList<Problem> Problems) Read(IEnumerable<string> files, Func<string, string> textOf)
+    {
+        var reading = new Reading([.. files.Order(StringComparer.Ordinal)], textOf);
         var application = reading.Application();
         return reading.Problems.Count == 0
             ? (application, [])
             : (null, [.. reading.Problems.OrderBy(problem => problem.File, StringComparer.Ordinal)]);
     }
 
-    private sealed partial class Reading(string folder, IReadOnlyList<string> files)
+    private sealed partial class Reading(IReadOnlyList<string> files, Func<string, string> textOf)
     {
         // Empty as long as the languages themselves are not said well. Labels are not compared with them then.
         private IReadOnlyList<string> _languages = [];
@@ -435,10 +482,7 @@ public static partial class ApplicationFolder
 
                 try
                 {
-                    // Not File.ReadAllText: after a byte order mark it decodes in its own way, which is not strict.
-                    ReadOnlySpan<byte> bytes = File.ReadAllBytes(Path.Combine(folder, file));
-                    var text = _utf8.GetString(bytes.StartsWith(Encoding.UTF8.Preamble) ? bytes[Encoding.UTF8.Preamble.Length..] : bytes);
-                    using var document = JsonDocument.Parse(text);
+                    using var document = JsonDocument.Parse(textOf(file));
                     found.Add(match.Groups["name"].Value, read(new JsonPlace(document.RootElement, file, "", Problems)));
                 }
                 catch (JsonException problem)

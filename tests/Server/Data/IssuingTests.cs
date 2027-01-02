@@ -22,7 +22,7 @@ public sealed class IssuingTests : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         var folder = Installation.CopyWith(Issuing.Files);
-        var (application, problems) = ApplicationFolder.Read(folder);
+        var (application, _, problems) = ApplicationFolder.Read(folder);
         Directory.Delete(folder, recursive: true);
         Assert.Empty(problems);
         _application = application!;

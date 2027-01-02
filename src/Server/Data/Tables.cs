@@ -6,8 +6,9 @@ namespace Slipway.Server.Data;
 /// <summary>
 /// Makes the tables fit an application. It never removes a table, a column or a record: all that it drops is a rule or an
 /// order that the application no longer has. When something is there that the application does not have, or a record breaks a new
-/// rule, that is a problem, and nothing is changed.
+/// rule, that is a problem.
 /// </summary>
+/// <param name="connection">With a transaction that waits for its turn with <see cref="Database.OneAtATime"/>. Whoever began it commits it only when there is no problem.</param>
 internal sealed class Tables(Application application, Sql sql, Orders orders, NpgsqlConnection connection)
 {
     private readonly List<Problem> _problems = [];
@@ -16,10 +17,6 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
     /// <returns>The field behind each unique rule of an entity, by the name that the rule has in the database, or everything that does not fit.</returns>
     public async Task<(IReadOnlyDictionary<string, string> Unique, IReadOnlyList<Problem> Problems)> FitAsync(CancellationToken cancel)
     {
-        // It is committed only when there is no problem. Until then nobody sees what was changed, and otherwise nobody ever does.
-        await using var transaction = await connection.BeginTransactionAsync(cancel);
-
-        await RunAsync(Database.OneAtATime, cancel);
         await RunAsync($"CREATE SCHEMA IF NOT EXISTS {sql.Schema}", cancel);
         var there = await ReadColumnsAsync(cancel);
         var rules = await ReadRulesAsync(cancel);
@@ -46,7 +43,6 @@ internal sealed class Tables(Application application, Sql sql, Orders orders, Np
         var unique = application.Entities
             .SelectMany(entity => entity.Value.Fields.Where(field => field.Unique).Select(field => (Name: rules[(entity.Key, Rule.Unique(field.Name))], Field: field.Name)))
             .ToDictionary(rule => rule.Name, rule => rule.Field);
-        await transaction.CommitAsync(cancel);
         return (unique, []);
     }
 

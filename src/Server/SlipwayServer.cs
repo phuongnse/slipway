@@ -6,24 +6,31 @@ namespace Slipway.Server;
 
 public static class SlipwayServer
 {
-    /// <exception cref="RefusedApplicationException">The application or a setting is wrong, or the database does not fit, so nothing runs.</exception>
+    /// <exception cref="RefusedApplicationException">A setting is wrong, or nothing is released that could run.</exception>
     public static async Task<WebApplication> BuildAsync(string[] args)
     {
         var builder = WebApplication.CreateBuilder(new WebApplicationOptions { Args = args, WebRootPath = Path.Combine(AppContext.BaseDirectory, "web") });
         var problems = new List<Problem>();
-        var application = Settings.Application(builder.Configuration, problems);
+        var name = Settings.Application(builder.Configuration, problems);
         var address = Settings.Database(builder.Configuration, problems);
-        // Which there have to be, only the application says.
-        var signIns = application is null ? null : Settings.SignIns(builder.Configuration, application, problems);
-        if (application is null || address is null || signIns is null || problems.Count > 0)
+        if (name is null || address is null)
         {
             throw new RefusedApplicationException(problems);
         }
 
+        Application application;
+        IReadOnlyDictionary<string, SignInSettings> signIns = new Dictionary<string, SignInSettings>();
         var database = await Database.OpenAsync(address);
         try
         {
-            builder.Services.AddSingleton(await database.FitAsync(application));
+            (application, var records) = await database.FitAsync(name, release =>
+            {
+                var read = Release.Read(name, release);
+                // Which there have to be, only the application says.
+                signIns = Settings.SignIns(builder.Configuration, read, problems);
+                return problems.Count == 0 ? read : throw new RefusedApplicationException(problems);
+            });
+            builder.Services.AddSingleton(records);
         }
         catch
         {

@@ -159,6 +159,7 @@ public sealed class PartialRightsFilesTests : IDisposable
             File.WriteAllText(path, content);
         }
 
-        return ApplicationFolder.Read(_folder);
+        var (application, _, problems) = ApplicationFolder.Read(_folder);
+        return (application, problems);
     }
 }
