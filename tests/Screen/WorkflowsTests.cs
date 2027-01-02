@@ -73,7 +73,9 @@ public sealed class WorkflowsTests : IAsyncLifetime
 
         await officer.Page.GotoAsync($"/permits/office/permit/{_permit}/change");
 
-        await Expect(officer.Page.GetByText("There is no such page, or it is not for you.")).ToBeVisibleAsync();
+        // It looks like the one that the server says: a title, and a button that leads on.
+        await Expect(officer.Page.GetByRole(AriaRole.Heading, new() { Name = "There is no such page, or it is not for you." })).ToHaveCSSAsync("font-size", "20px");
+        await Expect(officer.Page.GetByRole(AriaRole.Link, new() { Name = "Go to the first page" })).ToHaveCSSAsync("border-top-style", "solid");
     }
 
     private static ILocator Change(OpenPage of) => of.Page.GetByRole(AriaRole.Link, new() { Name = "Change", Exact = true });

@@ -37,6 +37,7 @@ public static class SlipwayServer
         builder.Services.AddSignIns(application, signIns);
         builder.Services.AddAuthorization();
         builder.Services.AddApi();
+        builder.Services.AddScreen(builder.Environment.WebRootPath);
 
         var app = builder.Build();
         // The services close only what they have handed out, so the database is asked for here.

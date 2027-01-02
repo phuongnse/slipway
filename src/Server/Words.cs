@@ -3,7 +3,7 @@ using Slipway.Model;
 namespace Slipway.Server;
 
 /// <summary>
-/// The words of the pages that the server writes itself. The browser's part has its own, in web/src/words/. A page is
+/// The words of the pages on which the server says one thing. All others have theirs in web/src/words/. A page is
 /// in the language of the browser when Slipway speaks it, else in the first language of the application when Slipway
 /// speaks that, and else in English.
 /// </summary>

@@ -22,28 +22,39 @@ internal sealed class OpenPage : IAsyncDisposable
 
     public static async Task<OpenPage> SignInAsync(Installation slipway, string account, string language = "en-GB", int width = 1280, string address = "/")
     {
+        // A narrow one is that of a phone, which shows a page that does not say its width as a wide one, made small.
         // Somewhere else than where the application is used, and behind UTC: a date that goes through a time there becomes another day.
-        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, TimezoneId = "America/Lima", ViewportSize = new() { Width = width, Height = 720 } });
+        var context = await (await Chromium.GetAsync()).NewContextAsync(new() { BaseURL = slipway.Address.ToString(), Locale = language, TimezoneId = "America/Lima", ViewportSize = new() { Width = width, Height = 720 }, IsMobile = width < 600 });
         // The browser says by itself that it blocked a style, but not which one.
         await context.AddInitScriptAsync("document.addEventListener('securitypolicyviolation', blocked => console.error('Blocked by ' + blocked.effectiveDirective + ': ' + blocked.sample))");
         var page = await context.NewPageAsync();
+        var opened = new OpenPage(context, page);
+        // Listening from before the way back, so that nothing is missed while a page of Slipway loads. What Keycloak's own
+        // pages do is not for Slipway to answer for.
+        page.Console += (_, said) =>
+        {
+            // The table of Ant Design tries out how wide a scroll bar is with a style that lacks the code of the page. That
+            // it is blocked changes nothing, since Slipway leaves scroll bars as they are.
+            // A page that is not there or an account that is refused is answered as such, such as with 404, and the browser
+            // calls that a failure of the page itself. Whatever else fails to load still counts.
+            var answeredSo = said.Text.StartsWith("Failed to load resource", StringComparison.Ordinal) && said.Location.StartsWith($"{page.Url}:", StringComparison.Ordinal);
+            if (!answeredSo && page.Url.StartsWith(slipway.Address.ToString(), StringComparison.Ordinal) && said.Type == "error" && !said.Text.StartsWith("Applying inline style", StringComparison.Ordinal) && !said.Text.Contains("#rc-scrollbar-measure-", StringComparison.Ordinal))
+            {
+                opened._complaints.Enqueue($"{said.Text} at {said.Location}");
+            }
+        };
+        page.PageError += (_, problem) =>
+        {
+            if (page.Url.StartsWith(slipway.Address.ToString(), StringComparison.Ordinal))
+            {
+                opened._complaints.Enqueue(problem);
+            }
+        };
         await page.GotoAsync(address);
         await page.Locator("#username").FillAsync(account);
         await page.Locator("#password").FillAsync(account);
         await page.Locator("#kc-login").ClickAsync();
         await page.WaitForURLAsync($"{slipway.Address}**");
-        // From here on, since what Keycloak's own pages do is not for Slipway to answer for.
-        var opened = new OpenPage(context, page);
-        page.Console += (_, said) =>
-        {
-            // The table of Ant Design tries out how wide a scroll bar is with a style that lacks the code of the page. That
-            // it is blocked changes nothing, since Slipway leaves scroll bars as they are.
-            if (said.Type == "error" && !said.Text.StartsWith("Applying inline style", StringComparison.Ordinal) && !said.Text.Contains("#rc-scrollbar-measure-", StringComparison.Ordinal))
-            {
-                opened._complaints.Enqueue($"{said.Text} at {said.Location}");
-            }
-        };
-        page.PageError += (_, problem) => opened._complaints.Enqueue(problem);
         return opened;
     }
 

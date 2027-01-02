@@ -2,7 +2,7 @@ import type { Reason } from '../api'
 import type { FieldProblemCode, FieldView, RowWas } from '../server'
 
 /**
- * What Slipway itself says in the browser. The pages that the server writes itself have their words in
+ * What Slipway itself says in the browser. The words of the pages on which the server says one thing are in
  * src/Server/Words.cs. What an application says stands in its own files.
  */
 export interface Words {
