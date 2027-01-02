@@ -9,22 +9,32 @@ export function Said({ said }: { said: HTMLTemplateElement }) {
     href: way.getAttribute('href')!,
     text: way.textContent,
   }))
-  const sign = said.dataset.sign as 'none' | 'info' | 'error'
+  const sign = said.dataset.sign as Sign
   return (
     <Look language={said.lang}>
-      <Result
-        {...(sign === 'none' ? { icon: null } : { status: sign })}
-        title={<Typography.Title>{what}</Typography.Title>}
-        extra={
-          <Flex vertical gap="small" style={{ width: 'fit-content', marginInline: 'auto' }}>
-            {ways.map(({ href, text }) => (
-              <Button key={href} href={href}>
-                {text}
-              </Button>
-            ))}
-          </Flex>
-        }
-      />
+      <OneThing sign={sign} what={what} ways={ways} />
     </Look>
+  )
+}
+
+/** What stands over it. A page that only asks or tells something has none. */
+type Sign = 'none' | 'info' | 'error'
+
+/** One thing said in the middle, with a button for each way on from there. */
+export function OneThing({ sign, what, ways }: { sign: Sign; what: string; ways: { href: string; text: string }[] }) {
+  return (
+    <Result
+      {...(sign === 'none' ? { icon: null } : { status: sign })}
+      title={<Typography.Title>{what}</Typography.Title>}
+      extra={
+        <Flex vertical gap="small" style={{ width: 'fit-content', marginInline: 'auto' }}>
+          {ways.map(({ href, text }) => (
+            <Button key={href} href={href}>
+              {text}
+            </Button>
+          ))}
+        </Flex>
+      }
+    />
   )
 }
