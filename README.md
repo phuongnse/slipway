@@ -4,7 +4,7 @@ Build business applications without writing a program for each one.
 
 You describe an application: its data, its screens and who may do what. Slipway checks the description and runs it. You will be able to do that on screen, or ask an AI agent to do it for you.
 
-**Slipway is at its very beginning.** Today it runs one small application: officers enter applications for permits, each for a company under a programme, with the products and how much of each. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Each of them finds in the menu what waits for them. Companies follow their own applications on a site of their own. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
+**Slipway is at its very beginning.** Today it runs one small application: companies apply for permits on a site of their own, each time under a programme, with the products and how much of each. Officers enter the applications that come on paper. Slipway gives each one a number and shows it on a page of its own, together with its history: who changed what, and when. One officer assesses an application, and another one issues the permit or sends the application back. Each of them finds in the menu what waits for them. Companies complete an application when an officer says that something is missing, and they see their permits. Programmes, products and companies are lists of their own. People sign in, look at what is there, and add or change something if their role allows it. The rest of what you read above is where it is going.
 
 ## Try it
 
@@ -88,7 +88,7 @@ The setting `signIns:companies:claims:company` says where the code stands in an 
 
 A role can let people add only records of their own company, as `roles/applicant.json` does. The form for a new record then has that company in it already.
 
-**Make sure that people cannot change the code in their own account.** Whoever could would see what belongs to any company.
+**Make sure that people cannot change the code in their own account.** Whoever could would see what belongs to any company, and could do in its name all that the role allows.
 
 ## Change something
 

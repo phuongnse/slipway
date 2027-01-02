@@ -47,17 +47,9 @@ public sealed class PartialRightsTests : IAsyncLifetime
     [Fact]
     public async Task Somebody_belongs_to_what_their_sign_in_says_and_to_what_records_say()
     {
-        const string Company = "entities/company.json";
-        var company = Agents.Files.Last(file => file.File == Company).Content.Replace("\"maxLength\": 9 }", "\"maxLength\": 20, \"unique\": true }", StringComparison.Ordinal);
-        // Each account there says that it is of guests.example.
-        await using var slipway = await Agents.StartAsync(
-            [.. Installation.SignIn("guests", await Keycloak.GuestsAsync()), "--signIns:guests:claims:company", "hd"],
-            (Company, company),
-            ("sign-ins/guests.json", """{ "label": { "vi": "Khách", "en": "Guests" }, "belongsTo": { "company": "code" }, "role": "agent" }"""),
-            ("sites/shop.json", """{ "label": { "vi": "Cửa hàng", "en": "Shop" }, "signIn": "guests", "pages": ["companies"] }"""));
-        await slipway.RunSqlAsync($"""UPDATE "app-permits".company SET code = 'guests.example' WHERE code = '{Agents.Other}'""");
-        using var guest = new Browser(slipway.Address);
-        (await guest.SignInAsync("officer", "/permits/shop")).Dispose();
+        var (slipway, guest) = await StartWithGuestAsync();
+        await using var disposed = slipway;
+        using var signedIn = guest;
 
         Assert.Equal(["P2"], await CodesOfAsync());
 
@@ -70,6 +62,28 @@ public sealed class PartialRightsTests : IAsyncLifetime
 
         async Task<List<string?>> CodesOfAsync() => [.. (await guest.Http.GetFromJsonAsync<JsonElement>("/api/permits/shop/records/paper?sort=code", Cancel))
             .GetProperty("records").EnumerateArray().Select(paper => paper.GetProperty("values").GetProperty("code").GetString())];
+    }
+
+    /// <summary>Only there is it what they would have to choose. Elsewhere it may be one of several, or the very one that is refused.</summary>
+    [Theory]
+    [InlineData("belongsTo(company)", true)]
+    [InlineData("code != '' and belongsTo(company)", true)]
+    [InlineData("belongsTo(company) or code == 'P9'", false)]
+    [InlineData("not belongsTo(company)", false)]
+    public async Task A_form_begins_with_the_own_company_only_where_a_role_adds_no_record_of_another(string only, bool begins)
+    {
+        const string Role = "roles/agent.json";
+        var role = Agents.Files.Single(file => file.File == Role).Content
+            .Replace("\"create\", \"update\"], \"only\": \"belongsTo(company)\"", $"\"create\", \"update\"], \"only\": \"{only}\"", StringComparison.Ordinal);
+        var (slipway, guest) = await StartWithGuestAsync((Role, role));
+        await using var disposed = slipway;
+        using var signedIn = guest;
+
+        var site = await guest.Http.GetFromJsonAsync<JsonElement>("/api/permits/shop", Cancel);
+
+        var company = site.GetProperty("recordPages")[0].GetProperty("content")[0].GetProperty("fields").EnumerateArray()
+            .Single(field => field.GetProperty("name").GetString() == "company");
+        Assert.Equal(begins, company.GetProperty("begins").ValueKind == JsonValueKind.Object);
     }
 
     /// <summary>Whatever somebody tries with it, they cannot tell it from one that was never there.</summary>
@@ -251,6 +265,27 @@ public sealed class PartialRightsTests : IAsyncLifetime
         Assert.Equal(HttpStatusCode.Forbidden, (await SendAsync(agent, "GET", "paper?list=to-decide/0")).Status);
 
         static IEnumerable<string?> Names(JsonElement all) => all.EnumerateArray().Select(one => one.GetProperty("name").GetString());
+    }
+
+    /// <summary>
+    /// Starts it with a site for guests, who are agents there. The one who has signed in is of the other company, by what
+    /// their account says.
+    /// </summary>
+    private static async Task<(Installation Slipway, Browser Guest)> StartWithGuestAsync(params (string File, string Content)[] more)
+    {
+        const string Company = "entities/company.json";
+        var company = Agents.Files.Last(file => file.File == Company).Content.Replace("\"maxLength\": 9 }", "\"maxLength\": 20, \"unique\": true }", StringComparison.Ordinal);
+        // Each account there says that it is of guests.example.
+        var slipway = await Agents.StartAsync(
+            [.. Installation.SignIn("guests", await Keycloak.GuestsAsync()), "--signIns:guests:claims:company", "hd"],
+            [(Company, company),
+            ("sign-ins/guests.json", """{ "label": { "vi": "Khách", "en": "Guests" }, "belongsTo": { "company": "code" }, "role": "agent" }"""),
+            ("sites/shop.json", """{ "label": { "vi": "Cửa hàng", "en": "Shop" }, "signIn": "guests", "pages": ["companies"] }"""),
+            .. more]);
+        await slipway.RunSqlAsync($"""UPDATE "app-permits".company SET code = 'guests.example' WHERE code = '{Agents.Other}'""");
+        var guest = new Browser(slipway.Address);
+        (await guest.SignInAsync("officer", "/permits/shop")).Dispose();
+        return (slipway, guest);
     }
 
     private static object Changed(long version, params (string Field, string Value)[] values) => new { version, values = values.ToDictionary(value => value.Field, value => value.Value) };

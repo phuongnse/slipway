@@ -1,4 +1,5 @@
 using Slipway.Model;
+using Slipway.Model.Expressions;
 using Slipway.Server.Data;
 
 namespace Slipway.Server;
@@ -100,7 +101,8 @@ internal sealed record PartView(
 
         // Where somebody may add only what belongs to them, that is what they would have to choose.
         FoundRecord? BeginsWith(Field field) =>
-            field.To is { } to && to == person.Belongs?.Entity && adding.Count > 0 && adding.All(grant => grant.Only?.Belongings.Contains(field.Name) == true) ? own : null;
+            field.To is { } to && to == person.Belongs?.Entity && adding.Count > 0 && adding.All(grant => grant.Only?.Parts.Any(part =>
+                part.Root is CallNode { Name: Expression.BelongsTo } belongs && Expression.BelongingOf(belongs) == field.Name) == true) ? own : null;
 
         static bool IsIn(IReadOnlyList<Grant> grants, string name) => grants.Any(grant => grant.IsAbout(name));
 
