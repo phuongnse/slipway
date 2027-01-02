@@ -286,7 +286,7 @@ internal static partial class SignIn
         }
 
         var session = context.Principal!.FindFirst(SessionClaim)!;
-        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), signIn);
+        var person = await PeopleOf(context.HttpContext).FindAsync(Guid.Parse(session.Value), signIn, context.HttpContext.RequestAborted);
         if (person is null)
         {
             // They have signed out, or the database was made anew. Whoever it is can sign in again.

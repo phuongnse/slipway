@@ -29,7 +29,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
     /// <summary>The same with the people and their roles.</summary>
     private static readonly Dictionary<string, Func<People, Guid, Guid, Task>> _withPeople = new()
     {
-        ["FindAsync"] = async (people, person, session) => Assert.Equal(person, (await people.FindAsync(session, "staff"))!.Id),
+        ["FindAsync"] = async (people, person, session) => Assert.Equal(person, (await people.FindAsync(session, "staff", Cancel))!.Id),
         ["FindAsync by name"] = async (people, person, _) => Assert.Equal(person, Assert.Single(await people.FindAsync("Another", Cancel)).Id),
         [nameof(People.ListAsync)] = (people, _, _) => people.ListAsync(Cancel),
         [nameof(People.GiveAsync)] = (people, person, _) => people.GiveAsync(person, "other", Cancel),
@@ -91,7 +91,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         // Who somebody is has to do with no release, and whoever signs out is signed out.
         Assert.Equal(person, await people.MeetAsync("issuer", "2", "Another", Cancel));
         await people.EndSessionAsync(session);
-        Assert.Null(await _opened.PeopleOf(_application, await NewestAsync()).FindAsync(session, "staff"));
+        Assert.Null(await _opened.PeopleOf(_application, await NewestAsync()).FindAsync(session, "staff", Cancel));
 
         Task<IReadOnlyList<string>> RolesAsync() => Postgres.ReadAsync(_database, "SELECT role FROM slipway.person_role ORDER BY 1");
     }

@@ -73,7 +73,10 @@ public sealed class People
         return id;
     }, cancel);
 
-    /// <summary>Ends a session. Like <see cref="FindAsync(Guid, string)"/>, which comes before it, nothing can cancel that.</summary>
+    /// <summary>
+    /// Ends a session. Nothing can cancel that, nor <see cref="Database.NewestOfAsync"/>, which the request asks before it.
+    /// Otherwise whoever signs out and closes the browser at once would stay signed in.
+    /// </summary>
     public Task EndSessionAsync(Guid session) => _data.OfNoReleaseAsync(async connection =>
     {
         await using var command = new NpgsqlCommand("DELETE FROM slipway.session WHERE id = $1", connection);
@@ -81,14 +84,11 @@ public sealed class People
         return await command.ExecuteNonQueryAsync(CancellationToken.None);
     }, CancellationToken.None);
 
-    /// <summary>
-    /// Asks whose session it is. Every request begins with that, also the one that signs out. If it could be cancelled,
-    /// whoever signs out and closes the browser at once would stay signed in.
-    /// </summary>
+    /// <summary>Asks whose session it is.</summary>
     /// <returns>The person with the roles that they have now, or null when there is no such session for this sign-in.</returns>
-    public Task<Person?> FindAsync(Guid session, string signIn) => _data.ReadAsync(async connection =>
+    public Task<Person?> FindAsync(Guid session, string signIn, CancellationToken cancel = default) => _data.ReadAsync(async connection =>
     {
-        Person? person = (await ReadAsync(connection, "WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], CancellationToken.None)).SingleOrDefault();
+        Person? person = (await ReadAsync(connection, "WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], cancel)).SingleOrDefault();
         if (person is null || _application.SignIns.GetValueOrDefault(signIn) is not { BelongsTo: { } to } through)
         {
             return person;
@@ -101,16 +101,16 @@ public sealed class People
             WHERE session.id = $1 AND session.code IS NOT NULL
             """, connection);
         Add(command, session);
-        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
-        if (!await reader.ReadAsync(CancellationToken.None))
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        if (!await reader.ReadAsync(cancel))
         {
             // It has ended just now, or is from before the sign-in said that.
             return null;
         }
 
-        var belongs = new Belonging(to.Entity, reader.GetString(0), await reader.IsDBNullAsync(1, CancellationToken.None) ? null : reader.GetGuid(1));
+        var belongs = new Belonging(to.Entity, reader.GetString(0), await reader.IsDBNullAsync(1, cancel) ? null : reader.GetGuid(1));
         return person with { Belongs = belongs, Roles = belongs.Record is null || through.Role is null ? person.Roles : [.. person.Roles.Append(through.Role).Distinct()] };
-    }, CancellationToken.None);
+    }, cancel);
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
     public Task<IReadOnlyList<KnownPerson>> FindAsync(string name, CancellationToken cancel = default) =>

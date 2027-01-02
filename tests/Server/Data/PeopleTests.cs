@@ -36,10 +36,10 @@ public class PeopleTests
         var person = await people.MeetAsync("issuer", "1", "a", Cancel);
 
         var over = await people.StartSessionAsync(person, "staff", null, TimeSpan.FromSeconds(-1), Cancel);
-        Assert.Null(await people.FindAsync(over, "staff"));
+        Assert.Null(await people.FindAsync(over, "staff", Cancel));
 
         var open = await people.StartSessionAsync(person, "staff", null, TimeSpan.FromHours(1), Cancel);
-        Assert.Equal(person, (await people.FindAsync(open, "staff"))?.Id);
+        Assert.Equal(person, (await people.FindAsync(open, "staff", Cancel))?.Id);
 
         // The one that is left is the open one, or this would fail.
         await Postgres.RunAsync(address, "ALTER TABLE slipway.session ADD CHECK (until > now())");
@@ -54,13 +54,13 @@ public class PeopleTests
         var people = database.PeopleOf(application);
         var session = await people.StartSessionAsync(await people.MeetAsync("issuer", "1", "a", Cancel), "staff", null, TimeSpan.FromHours(1), Cancel);
 
-        Assert.NotNull(await people.FindAsync(session, "staff"));
-        Assert.Null(await people.FindAsync(session, "guests"));
-        Assert.Null(await database.PeopleOf(application with { Name = "other" }).FindAsync(session, "staff"));
+        Assert.NotNull(await people.FindAsync(session, "staff", Cancel));
+        Assert.Null(await people.FindAsync(session, "guests", Cancel));
+        Assert.Null(await database.PeopleOf(application with { Name = "other" }).FindAsync(session, "staff", Cancel));
 
         // As one is that an older Slipway has begun.
         await Postgres.RunAsync(address, "UPDATE slipway.session SET application = NULL, sign_in = NULL");
-        Assert.Null(await people.FindAsync(session, "staff"));
+        Assert.Null(await people.FindAsync(session, "staff", Cancel));
     }
 
     [Fact]
@@ -79,17 +79,17 @@ public class PeopleTests
         var staff = await people.StartSessionAsync(person, "staff", null, TimeSpan.FromHours(1), Cancel);
         var firm = await people.StartSessionAsync(person, "firms", "A", TimeSpan.FromHours(1), Cancel);
 
-        var early = await people.FindAsync(firm, "firms");
+        var early = await people.FindAsync(firm, "firms", Cancel);
         Assert.Equal((new Belonging("company", "A", null), "writer"), (early!.Belongs, string.Join(' ', early.Roles)));
 
         await Postgres.RunAsync(address, $"INSERT INTO {Companies.Table("company")} (_id, _version, code) VALUES ('{Guid.Empty}', 1, 'A'), (gen_random_uuid(), 1, 'a')");
-        var found = await people.FindAsync(firm, "firms");
+        var found = await people.FindAsync(firm, "firms", Cancel);
         Assert.Equal((Guid.Empty, "writer reader"), (found!.Belongs!.Record, string.Join(' ', found.Roles)));
-        var other = await people.FindAsync(staff, "staff");
+        var other = await people.FindAsync(staff, "staff", Cancel);
         Assert.Equal((null, "writer"), (other!.Belongs, string.Join(' ', other.Roles)));
 
         // One from before the sign-in said from where people are tells nothing of that.
         await Postgres.RunAsync(address, "UPDATE slipway.session SET code = NULL");
-        Assert.Null(await people.FindAsync(firm, "firms"));
+        Assert.Null(await people.FindAsync(firm, "firms", Cancel));
     }
 }

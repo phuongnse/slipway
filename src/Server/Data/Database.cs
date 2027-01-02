@@ -49,7 +49,7 @@ public sealed class Database : IAsyncDisposable
 
     public Releases ReleasesOf(string application) => new(application, _source);
 
-    /// <returns>The newest release, or the default when nothing is released. Nobody can cancel that, for the reason that <see cref="People.FindAsync(Guid, string)"/> gives.</returns>
+    /// <returns>The newest release, or the default when nothing is released. Nobody can cancel that, for the reason that <see cref="People.EndSessionAsync"/> gives.</returns>
     public async Task<ReleaseMark> NewestOfAsync(string application)
     {
         await using var command = _source.CreateCommand(Releases.NewestMark);
