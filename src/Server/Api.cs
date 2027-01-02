@@ -64,6 +64,7 @@ internal static class Api
         }));
         await using var app = builder.Build();
         app.MapGroup($"/api{Screen.PathOf("{application}")}/{{site}}").MapSite("");
+        app.MapGroup($"/api{Studio.PathOf("{application}")}").MapStudio();
         // It knows its addresses only once it has started.
         await app.StartAsync();
         var described = await app.Services.GetRequiredKeyedService<IOpenApiDocumentProvider>("v1").GetOpenApiDocumentAsync();

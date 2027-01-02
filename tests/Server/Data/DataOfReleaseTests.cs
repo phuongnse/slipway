@@ -29,9 +29,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
     /// <summary>The same with the people and their roles.</summary>
     private static readonly Dictionary<string, Func<People, Guid, Guid, Task>> _withPeople = new()
     {
-        ["FindAsync"] = async (people, person, session) => Assert.Equal(person, (await people.FindAsync(session, "staff", Cancel))!.Id),
-        ["FindAsync by name"] = async (people, person, _) => Assert.Equal(person, Assert.Single(await people.FindAsync("Another", Cancel)).Id),
-        [nameof(People.ListAsync)] = (people, _, _) => people.ListAsync(Cancel),
+        [nameof(People.FindAsync)] = async (people, person, session) => Assert.Equal(person, (await people.FindAsync(session, "staff", Cancel))!.Id),
         [nameof(People.GiveAsync)] = (people, person, _) => people.GiveAsync(person, "other", Cancel),
         [nameof(People.TakeAsync)] = (people, person, _) => people.TakeAsync(person, "reader", Cancel),
     };
@@ -78,9 +76,9 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
     {
         await ReleasedAsync();
         var people = _opened.PeopleOf(_application, await NewestAsync());
-        var person = await people.MeetAsync("issuer", "2", "Another", Cancel);
+        var person = await _opened.Accounts.MeetAsync("issuer", "2", "Another", Cancel);
         await people.GiveAsync(person, "reader", Cancel);
-        var session = await people.StartSessionAsync(person, "staff", null, TimeSpan.FromHours(1), Cancel);
+        var session = await _opened.Accounts.StartSessionAsync(person, "companies", "staff", null, TimeSpan.FromHours(1), Cancel);
         await _withPeople[what](people, person, session);
         await ReleaseAsync(2);
         var before = await RolesAsync();
@@ -89,8 +87,8 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         Assert.Equal(before, await RolesAsync());
 
         // Who somebody is has to do with no release, and whoever signs out is signed out.
-        Assert.Equal(person, await people.MeetAsync("issuer", "2", "Another", Cancel));
-        await people.EndSessionAsync(session);
+        Assert.Equal(person, await _opened.Accounts.MeetAsync("issuer", "2", "Another", Cancel));
+        await _opened.Accounts.EndSessionAsync(session);
         Assert.Null(await _opened.PeopleOf(_application, await NewestAsync()).FindAsync(session, "staff", Cancel));
 
         Task<IReadOnlyList<string>> RolesAsync() => Postgres.ReadAsync(_database, "SELECT role FROM slipway.person_role ORDER BY 1");
@@ -101,8 +99,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
     public void All_that_can_be_done_is_tried()
     {
         Assert.Equal(Doing(typeof(Records)), _withRecords.Keys.Order(StringComparer.Ordinal));
-        string[] ofNoRelease = [nameof(People.MeetAsync), nameof(People.StartSessionAsync), nameof(People.EndSessionAsync)];
-        Assert.Equal(Doing(typeof(People)).Except(ofNoRelease), _withPeople.Keys.Select(name => name.Split(' ')[0]).Distinct().Order(StringComparer.Ordinal));
+        Assert.Equal(Doing(typeof(People)), _withPeople.Keys.Order(StringComparer.Ordinal));
 
         static IEnumerable<string> Doing(Type type) => type.GetMethods(BindingFlags.Public | BindingFlags.Instance | BindingFlags.DeclaredOnly)
             .Where(method => typeof(Task).IsAssignableFrom(method.ReturnType)).Select(method => method.Name).Distinct().Order(StringComparer.Ordinal);
@@ -117,7 +114,8 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
                 .Any(field => typeof(NpgsqlDataSource).IsAssignableFrom(field.FieldType)))
             .Select(type => type.IsNested ? type.DeclaringType!.Name : type.Name).Distinct().Order(StringComparer.Ordinal);
 
-        Assert.Equal(["DataOfRelease", nameof(Database), nameof(Releases)], having);
+        // The accounts and the rights in Studio have to do with no release.
+        Assert.Equal([nameof(Accounts), "DataOfRelease", nameof(Database), nameof(Releases), nameof(StudioRights)], having);
     }
 
     [Fact]
@@ -140,7 +138,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         await ReleasedAsync();
         await using var writing = await HoldAsync("SELECT pg_advisory_xact_lock_shared(1397508433, hashtext('companies'))");
 
-        var releasing = _opened.ReleaseAsync(_application, new Dictionary<string, string> { ["2"] = "" }, Cancel);
+        var releasing = _opened.ReleaseAsync(_application, new Dictionary<string, string> { ["2"] = "" }, cancel: Cancel);
         await WaitingAsync();
         Assert.False(releasing.IsCompleted);
         await writing.EndAsync("SELECT 1");
@@ -185,11 +183,11 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         var application = WithLines(Companies.Code);
         // Long enough for both to hold on to what the other wants before PostgreSQL looks. Then it ends the release.
         await ShortDeadlockTimeoutAsync();
-        await _opened.ReleaseAsync(application, new Dictionary<string, string>(), Cancel);
+        await _opened.ReleaseAsync(application, new Dictionary<string, string>(), cancel: Cancel);
         await using var reader = await HoldAsync($"SET deadlock_timeout = '1min'; LOCK TABLE {Companies.Table("company.lines")} IN ACCESS SHARE MODE");
 
         var next = WithLines(Companies.Code, Companies.Days);
-        var releasing = _opened.ReleaseAsync(next, new Dictionary<string, string> { ["2"] = "" }, Cancel);
+        var releasing = _opened.ReleaseAsync(next, new Dictionary<string, string> { ["2"] = "" }, cancel: Cancel);
         await WaitingAsync();
         await reader.EndAsync($"LOCK TABLE {Companies.Table("company")} IN ACCESS SHARE MODE");
 
@@ -233,7 +231,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
 
     private async Task<(Records Records, RecordVersion Company)> ReleasedAsync()
     {
-        await _opened.ReleaseAsync(_application, new Dictionary<string, string>(), Cancel);
+        await _opened.ReleaseAsync(_application, new Dictionary<string, string>(), cancel: Cancel);
         var records = (await _opened.FitAsync(_application.Name, _ => _application, Cancel)).Records;
         Assert.Equal(1, records.Release);
         return (records, await AddAsync(records));

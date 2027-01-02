@@ -217,7 +217,7 @@ public sealed class ReleasesTests : IAsyncLifetime
         var released = await Task.WhenAll(folders.Select(folder =>
         {
             var (application, files, _) = ApplicationFolder.Read(folder);
-            return database.ReleaseAsync(application!, files, Cancel);
+            return database.ReleaseAsync(application!, files, cancel: Cancel);
         }));
 
         Assert.Equal([1, 2, 3, 4, 5], released.Select(one => one.Newest.Number).Order());
@@ -225,7 +225,7 @@ public sealed class ReleasesTests : IAsyncLifetime
 
         // Another application in the same database counts for itself.
         var (other, others, _) = ApplicationFolder.Read(With(("application.json", """{ "name": "other", "languages": ["vi", "en"], "timeZone": "Asia/Ho_Chi_Minh" }""")));
-        Assert.Equal(1, (await database.ReleaseAsync(other!, others, Cancel)).Newest.Number);
+        Assert.Equal(1, (await database.ReleaseAsync(other!, others, cancel: Cancel)).Newest.Number);
         Assert.Equal(5, (await database.ReleasesOf("permits").NewestAsync(Cancel))!.Number);
     }
 

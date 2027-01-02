@@ -2,13 +2,20 @@ import type {
   Added,
   FieldProblem,
   FoundRecord,
+  GoBack,
   Listed,
   RecordVersion,
   Refusal,
   Refused,
+  ReleaseProblem,
   ShownHistory,
   ShownRecord,
+  ShownReleases,
   SiteView,
+  StudioRefusal,
+  StudioRefused,
+  StudioView,
+  WentBack,
 } from './server'
 
 /** What is entered for a record: all of a new one, and of one that is there what is to change. */
@@ -16,16 +23,20 @@ export type Entered = Pick<Added, 'values' | 'rows'>
 export type Order = { sort: string; descending: boolean }
 
 /** Why something was not done: what the server said, or why it said nothing. */
-export type Reason = Refusal | 'signedOut' | 'notUsable' | 'noAnswer' | 'other'
+export type Reason = Refusal | StudioRefusal | 'signedOut' | 'notUsable' | 'noAnswer' | 'other'
 
 export class Failed extends Error {
   readonly reason: Reason
+  /** What is wrong with the values that were entered. */
   readonly problems: FieldProblem[]
+  /** What stands in the way of a release. */
+  readonly ofRelease: ReleaseProblem[]
 
-  constructor(reason: Reason, problems: FieldProblem[] = []) {
+  constructor(reason: Reason, problems: FieldProblem[] = [], ofRelease: ReleaseProblem[] = []) {
     super(reason)
     this.reason = reason
     this.problems = problems
+    this.ofRelease = ofRelease
   }
 }
 
@@ -62,8 +73,12 @@ async function ask<T>(method: string, address: string, body?: object): Promise<T
     return said as T
   }
 
-  const refused = said as Refused | undefined
-  throw refused?.refusal ? new Failed(refused.refusal, refused.problems) : new Failed('other')
+  const refused = said as Refused | StudioRefused | undefined
+  throw !refused?.refusal
+    ? new Failed('other')
+    : refused.refusal === 'notReleased'
+      ? new Failed(refused.refusal, [], refused.problems as ReleaseProblem[])
+      : new Failed(refused.refusal, refused.problems as FieldProblem[])
 }
 
 /** A site as this person sees it. All that it needs lies below the same address. */
@@ -95,3 +110,16 @@ export function recordsOf(site: string, entity: string, list?: string | null) {
 }
 
 export type Records = ReturnType<typeof recordsOf>
+
+/** Studio for one application. */
+export function studioOf(application: string) {
+  const address = `/api/studio/${application}`
+  return {
+    load: () => ask<StudioView>('GET', address),
+    releases: (page: number) =>
+      ask<ShownReleases>('GET', `${address}/releases?${new URLSearchParams({ page: `${page}` })}`),
+    goBack: (release: number, body: GoBack) => ask<WentBack>('POST', `${address}/releases/${release}/back`, body),
+  }
+}
+
+export type StudioApi = ReturnType<typeof studioOf>

@@ -1,10 +1,8 @@
-using Slipway.Model;
-
 namespace Slipway.Server;
 
 /// <summary>
 /// The words of the pages on which the server says one thing. All others have theirs in web/src/words/. A page is
-/// in the language of the browser when Slipway speaks it, else in the first language of the application when Slipway
+/// in the language of the browser when Slipway speaks it, else in that of its part of the server when Slipway
 /// speaks that, and else in English.
 /// </summary>
 internal sealed record Words
@@ -72,8 +70,7 @@ internal sealed record Words
 
     public static Words Of(HttpContext context)
     {
-        var application = context.RequestServices.GetRequiredService<Application>();
-        var language = BrowserLanguage.Of(context.Request, [_vietnamese.Language, _english.Language], application.Languages[0]);
+        var language = BrowserLanguage.Of(context.Request, [_vietnamese.Language, _english.Language], Screen.LanguageOf(context));
         return language == _vietnamese.Language ? _vietnamese : _english;
     }
 }

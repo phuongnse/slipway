@@ -1,4 +1,10 @@
+import type { StuckView } from '../server'
 import type { Words } from './en'
+
+const records = ({ entity, rows, count }: StuckView) =>
+  rows ? `${count} dòng “${rows}” của “${entity}”` : `${count} bản ghi “${entity}”`
+/** Where the value of a field is not as the release wants it. */
+const values = (stuck: StuckView, wrong: string) => `${records(stuck)} có “${stuck.field}” ${wrong}.`
 
 export const vi: Words = {
   signOut: 'Đăng xuất',
@@ -61,6 +67,48 @@ export const vi: Words = {
     notUsable: 'Ứng dụng tạm thời không dùng được. Hãy thử lại sau.',
     signedOut: 'Bạn đã bị đăng xuất. Hãy đăng nhập lại ở tab mới, rồi quay lại đây và lưu lần nữa.',
     noAnswer: 'Máy chủ không trả lời. Hãy kiểm tra kết nối rồi thử lại.',
+    notReleased: 'Chưa phát hành được vì còn vướng:',
     other: 'Có lỗi xảy ra. Hãy thử lại.',
+  },
+  noRight: (person, application) => `${person}, bạn chưa có quyền nào trong Studio cho ${application}.`,
+  askForRight: 'Hãy nhờ người quản lý Slipway cấp quyền cho bạn, rồi tải lại trang.',
+  releases: 'Các bản phát hành',
+  release: 'Bản',
+  firstRelease: 'Bản đầu tiên',
+  byCommand: 'Bằng lệnh',
+  inUse: 'Đang dùng',
+  part: {
+    entity: 'Dữ liệu',
+    page: 'Trang',
+    role: 'Vai trò',
+    signIn: 'Cách đăng nhập',
+    site: 'Site',
+    workflow: 'Quy trình',
+    settings: 'Cài đặt chung',
+    other: 'Tệp',
+  },
+  partWas: { added: 'Thêm', changed: 'Sửa', removed: 'Xóa' },
+  back: 'Quay lại',
+  backTo: (release) => `Quay lại bản ${release}`,
+  whatBackDoes:
+    'Ứng dụng trở lại như ở bản đó, với mọi người và ngay lập tức. Việc này tạo một bản phát hành mới, các bản sau đó vẫn còn trong danh sách. Các bản ghi giữ nguyên.',
+  releasing: 'Đang kiểm tra các bản ghi và phát hành…',
+  wentBack: (to, release) => `Đang dùng bản ${release}, giống hệt bản ${to}.`,
+  sameAsBefore: (to, release) => `Bản ${release} đang dùng vốn đã giống hệt bản ${to}.`,
+  stuck: {
+    gone: (stuck) =>
+      stuck.field
+        ? `${records(stuck)} có giá trị ở “${stuck.field}”, mà bản này không có trường đó.`
+        : `Còn ${records(stuck)}, mà bản này không có phần đó.`,
+    otherType: ({ field, entity }) => `“${field}” của “${entity}” giữ một kiểu giá trị khác trong bản này.`,
+    empty: (stuck) => values(stuck, 'để trống, mà bản này bắt buộc phải có'),
+    tooLong: (stuck) => values(stuck, `dài quá ${stuck.limit} ký tự`),
+    tooManyLines: (stuck) => values(stuck, 'nhiều hơn một dòng'),
+    tooSmall: (stuck) => values(stuck, `nhỏ hơn ${stuck.limit}`),
+    tooLarge: (stuck) => values(stuck, `lớn hơn ${stuck.limit}`),
+    notAChoice: (stuck) => values(stuck, 'không nằm trong các lựa chọn'),
+    notARecord: (stuck) => values(stuck, `chỉ tới một “${stuck.limit}” không tồn tại`),
+    notAPerson: (stuck) => values(stuck, 'chỉ tới một người mà Slipway không biết'),
+    notUnique: (stuck) => values(stuck, 'bị trùng nhau'),
   },
 }

@@ -30,7 +30,7 @@ public sealed class WorkflowsTests : IAsyncLifetime
         _database = await Postgres.NewDatabaseAsync();
         _opened = await Database.OpenAsync(_database, Cancel);
         await Companies.MeetAsync(_database);
-        _other = new Person(await _opened.PeopleOf(_application).MeetAsync("issuer", "2", "Somebody else", Cancel), "Somebody else", _all.Roles);
+        _other = new Person(await _opened.Accounts.MeetAsync("issuer", "2", "Somebody else", Cancel), "Somebody else", _all.Roles);
         _records = await _opened.FitAsync(_application, Cancel);
     }
 

@@ -28,7 +28,7 @@ public sealed class Database : IAsyncDisposable
                 // The commands of a batch run in one transaction.
                 await using var batch = source.CreateBatch();
                 batch.BatchCommands.Add(new NpgsqlBatchCommand(OneAtATime));
-                foreach (var one in (string[])[.. People.Tables, .. History.Tables, Releases.Table, Counter.Table, Counter.MakeOrder])
+                foreach (var one in (string[])[.. Accounts.Tables, People.Table, StudioRights.Table, .. History.Tables, .. Releases.Tables, Counter.Table, Counter.MakeOrder])
                 {
                     batch.BatchCommands.Add(new NpgsqlBatchCommand(one));
                 }
@@ -47,9 +47,13 @@ public sealed class Database : IAsyncDisposable
     /// <param name="release">The release in which it is so.</param>
     public People PeopleOf(Application application, ReleaseMark release) => new(application, new DataOfRelease(_source, application.Name, release), new Sql(application.Name));
 
+    public Accounts Accounts => new(_source);
+
+    public StudioRights RightsOf(string application) => new(application, _source);
+
     public Releases ReleasesOf(string application) => new(application, _source);
 
-    /// <returns>The newest release, or the default when nothing is released. Nobody can cancel that, for the reason that <see cref="People.EndSessionAsync"/> gives.</returns>
+    /// <returns>The newest release, or the default when nothing is released. Nobody can cancel that, for the reason that <see cref="Accounts.EndSessionAsync"/> gives.</returns>
     public async Task<ReleaseMark> NewestOfAsync(string application)
     {
         await using var command = _source.CreateCommand(Releases.NewestMark);
@@ -71,9 +75,12 @@ public sealed class Database : IAsyncDisposable
 
     /// <summary>Releases an application and makes its tables fit it, unless the newest release has the very same files.</summary>
     /// <param name="files">Those from which it was read.</param>
+    /// <param name="by">Who does it, or null when a command does.</param>
+    /// <param name="seen">The newest release when they decided it, or null when that is no matter.</param>
     /// <returns>The newest release now, and the one before it, which is the same when nothing was released.</returns>
     /// <exception cref="RefusedApplicationException">Something stands in the way. Nothing was changed or released.</exception>
-    public Task<(Release Newest, Release? Before)> ReleaseAsync(Application application, IReadOnlyDictionary<string, string> files, CancellationToken cancel = default) => InTurnAsync(async connection =>
+    /// <exception cref="OldReleaseException">There is a newer release than the one that was seen. Nothing was changed or released.</exception>
+    public Task<(Release Newest, Release? Before)> ReleaseAsync(Application application, IReadOnlyDictionary<string, string> files, Guid? by = null, ReleaseMark? seen = null, CancellationToken cancel = default) => InTurnAsync(async connection =>
     {
         // Whoever writes something has done so by the release before, or finds the new one. This comes before any table is locked,
         // or a writer and this could wait for each other.
@@ -83,6 +90,11 @@ public sealed class Database : IAsyncDisposable
         }
 
         var before = await Releases.NewestAsync(connection, application.Name, cancel);
+        if (seen is { } last && last != (before?.Mark ?? default))
+        {
+            throw new OldReleaseException();
+        }
+
         if (before is not null && FileChanges.Between(before.Files, files).None)
         {
             return (before, before);
@@ -90,7 +102,7 @@ public sealed class Database : IAsyncDisposable
 
         // Only the tables count here. Nothing is done with the records that come with them, so they need no release.
         await FitAsync(application, default, connection, cancel);
-        return (await Releases.AddAsync(connection, application.Name, (before?.Number ?? 0) + 1, files, cancel), before);
+        return (await Releases.AddAsync(connection, application.Name, (before?.Number ?? 0) + 1, files, by, cancel), before);
     }, cancel);
 
     /// <summary>Does something in a transaction while nobody else makes tables or releases. When it fails, nobody ever sees what it changed.</summary>

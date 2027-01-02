@@ -78,16 +78,6 @@ internal sealed class DataOfRelease(NpgsqlDataSource source, string application,
         return written;
     }
 
-    /// <summary>
-    /// For what no release says anything about: who somebody is, and that their session begins or ends. What a session is
-    /// worth is asked with each thing that is done in it. And whoever signs out is signed out, whatever else happens.
-    /// </summary>
-    public async Task<T> OfNoReleaseAsync<T>(Func<NpgsqlConnection, Task<T>> use, CancellationToken cancel)
-    {
-        await using var connection = await source.OpenConnectionAsync(cancel);
-        return await use(connection);
-    }
-
     private async Task<bool> IsNewestAsync(NpgsqlConnection connection, CancellationToken cancel)
     {
         await using var ask = new NpgsqlCommand(Releases.NewestMark, connection) { Parameters = { new() { Value = application } } };
