@@ -109,6 +109,6 @@ public sealed partial class PageTests : IAsyncLifetime
     [GeneratedRegex("(?:src|href)=\"([^\"]+)\"")]
     private static partial Regex Loaded();
 
-    [GeneratedRegex("<html lang=\"([^\"]+)\"><title>[^<]*</title><h1>([^<]*)</h1><p><a href=\"/\">([^<]*)</a>")]
+    [GeneratedRegex("<template lang=\"([^\"]+)\"[^>]*><h1>([^<]*)</h1><a href=\"/\">([^<]*)</a>")]
     private static partial Regex Said();
 }

@@ -6,11 +6,18 @@ using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
-/// <summary>The addresses that people open. All of them give the one page of the browser's part, which then asks the server what is on it.</summary>
+/// <summary>
+/// The addresses that people open. All of them give the one page of the browser's part. It asks the server what is on it,
+/// or shows what the server has put into it.
+/// </summary>
 internal static class Screen
 {
     // web/vite.config.ts writes this into the page wherever a style is allowed.
     private const string StyleCode = "STYLE-CODE";
+
+    /// <param name="folder">Where the browser's part is.</param>
+    public static void AddScreen(this IServiceCollection services, string folder) =>
+        services.AddSingleton(new Shell(File.ReadAllText(Path.Combine(folder, "index.html"))));
 
     /// <summary>
     /// Whatever gets into a page, it runs nothing from elsewhere and sends nothing there. And no other site can show
@@ -34,27 +41,26 @@ internal static class Screen
 
     public static void MapScreen(this WebApplication app, Application application)
     {
-        var html = File.ReadAllText(Path.Combine(app.Environment.WebRootPath, "index.html"));
         app.MapGet("/", context => BeginAsync(context, application));
         foreach (var (name, site) in application.Sites)
         {
             var address = $"/{application.Name}/{name}";
             app.MapPost($"{address}/sign-out", context => SignIn.LeaveAsync(context, site.SignIn));
             app.MapGet($"{address}/{{page?}}", (HttpContext context, string? page) => WhenSignedInAsync(context, site.SignIn, _ =>
-                page is null || site.Pages.Contains(page) ? ShowAsync(context, html) : SayNoPageAsync(context)));
+                page is null || site.Pages.Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
 
             // One record, the form that changes it, and the one that adds one.
             foreach (var rest in (string[])["{id:guid}", "{id:guid}/change", "new"])
             {
                 app.MapGet($"{address}/{{page}}/{rest}", (HttpContext context, string page) => WhenSignedInAsync(context, site.SignIn, _ =>
-                    application.OpenedFrom(site).Contains(page) ? ShowAsync(context, html) : SayNoPageAsync(context)));
+                    application.OpenedFrom(site).Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
             }
         }
 
         app.MapGet($"/{application.Name}/{{**other}}", SayNoPageAsync);
     }
 
-    /// <summary>A page that goes nowhere by itself, in the language of the browser as far as Slipway speaks it.</summary>
+    /// <summary>A page that says one thing and leads to the beginning, in the language of the browser as far as Slipway speaks it.</summary>
     public static Task SayAsync(HttpContext context, int status, Func<Words, (string What, string Link)> say) => SayAsync(context, status, words =>
     {
         var (what, link) = say(words);
@@ -67,9 +73,11 @@ internal static class Screen
         var words = Words.Of(context);
         var (what, links) = say(words);
         context.Response.StatusCode = status;
-        context.Response.Headers.CacheControl = "no-store";
-        var ways = string.Concat(links.Select(link => $"""<p><a href="{HtmlEncoder.Default.Encode(link.Address)}">{HtmlEncoder.Default.Encode(link.Text)}</a></p>"""));
-        return WriteAsync(context, $"""<!doctype html><html lang="{words.Language}"><title>Slipway</title><h1>{HtmlEncoder.Default.Encode(what)}</h1>{ways}</html>""");
+        // The sign over it. A page that only asks or tells something has none.
+        var sign = status switch { StatusCodes.Status200OK => "none", StatusCodes.Status404NotFound => "info", _ => "error" };
+        var ways = string.Concat(links.Select(link => $"""<a href="{HtmlEncoder.Default.Encode(link.Address)}">{HtmlEncoder.Default.Encode(link.Text)}</a>"""));
+        // The browser draws nothing of a template by itself. web/src/Said.tsx does.
+        return ShowAsync(context, $"""<template lang="{words.Language}" data-sign="{sign}"><h1>{HtmlEncoder.Default.Encode(what)}</h1>{ways}</template>""");
     }
 
     private static Task SayNoPageAsync(HttpContext context) =>
@@ -116,16 +124,16 @@ internal static class Screen
         await go(known.Person);
     }
 
-    private static Task ShowAsync(HttpContext context, string html)
+    /// <param name="said">What the page is to show, or nothing when it shows the site of its address.</param>
+    private static Task ShowAsync(HttpContext context, string said = "")
     {
         // Each answer has a code of its own, and the names of the other files change with their content. So nobody keeps this one.
         context.Response.Headers.CacheControl = "no-store";
-        return WriteAsync(context, html.Replace(StyleCode, (string)context.Items[StyleCode]!, StringComparison.Ordinal));
+        context.Response.ContentType = $"{MediaTypeNames.Text.Html}; charset=utf-8";
+        var html = context.RequestServices.GetRequiredService<Shell>().Html.Replace(StyleCode, (string)context.Items[StyleCode]!, StringComparison.Ordinal);
+        return context.Response.WriteAsync(html.Replace("</body>", $"{said}</body>", StringComparison.Ordinal), context.RequestAborted);
     }
 
-    private static Task WriteAsync(HttpContext context, string html)
-    {
-        context.Response.ContentType = $"{MediaTypeNames.Text.Html}; charset=utf-8";
-        return context.Response.WriteAsync(html, context.RequestAborted);
-    }
+    /// <param name="Html">The one page of the browser's part, as scripts/build.sh has made it.</param>
+    private sealed record Shell(string Html);
 }
