@@ -44,17 +44,18 @@ public sealed class Database : IAsyncDisposable
         }
     }
 
-    /// <param name="release">The number of the release in which it is so.</param>
-    public People PeopleOf(Application application, int release) => new(application, new DataOfRelease(_source, application.Name, release), new Sql(application.Name));
+    /// <param name="release">The release in which it is so.</param>
+    public People PeopleOf(Application application, ReleaseMark release) => new(application, new DataOfRelease(_source, application.Name, release), new Sql(application.Name));
 
     public Releases ReleasesOf(string application) => new(application, _source);
 
-    /// <returns>The number of the newest release, or 0 when nothing is released. Nobody can cancel that, for the reason that <see cref="People.FindAsync(Guid, string)"/> gives.</returns>
-    public async Task<int> NewestOfAsync(string application)
+    /// <returns>The newest release, or the default when nothing is released. Nobody can cancel that, for the reason that <see cref="People.FindAsync(Guid, string)"/> gives.</returns>
+    public async Task<ReleaseMark> NewestOfAsync(string application)
     {
-        await using var command = _source.CreateCommand(Releases.NewestNumber);
+        await using var command = _source.CreateCommand(Releases.NewestMark);
         command.Parameters.Add(new() { Value = application });
-        return (int)(await command.ExecuteScalarAsync(CancellationToken.None))!;
+        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
+        return await Releases.MarkAsync(reader, CancellationToken.None);
     }
 
     /// <summary>Makes the tables of an application fit its newest release. Nobody can release another one meanwhile.</summary>
@@ -64,8 +65,8 @@ public sealed class Database : IAsyncDisposable
     {
         var release = await Releases.NewestAsync(connection, name, cancel);
         var application = read(release);
-        var number = release?.Number ?? 0;
-        return new ReleasedApplication(number, application, await FitAsync(application, number, connection, cancel), PeopleOf(application, number));
+        var mark = release?.Mark ?? default;
+        return new ReleasedApplication(mark, application, await FitAsync(application, mark, connection, cancel), PeopleOf(application, mark));
     }, cancel);
 
     /// <summary>Releases an application and makes its tables fit it, unless the newest release has the very same files.</summary>
@@ -87,9 +88,9 @@ public sealed class Database : IAsyncDisposable
             return (before, before);
         }
 
-        var number = (before?.Number ?? 0) + 1;
-        await FitAsync(application, number, connection, cancel);
-        return (await Releases.AddAsync(connection, application.Name, number, files, cancel), before);
+        // Only the tables count here. Nothing is done with the records that come with them, so they need no release.
+        await FitAsync(application, default, connection, cancel);
+        return (await Releases.AddAsync(connection, application.Name, (before?.Number ?? 0) + 1, files, cancel), before);
     }, cancel);
 
     /// <summary>Does something in a transaction while nobody else makes tables or releases. When it fails, nobody ever sees what it changed.</summary>
@@ -117,7 +118,7 @@ public sealed class Database : IAsyncDisposable
         }
     });
 
-    private async Task<Records> FitAsync(Application application, int release, NpgsqlConnection connection, CancellationToken cancel)
+    private async Task<Records> FitAsync(Application application, ReleaseMark release, NpgsqlConnection connection, CancellationToken cancel)
     {
         var sql = new Sql(application.Name);
         var language = await OrderOfAsync(application.Languages[0], connection, cancel);
@@ -176,5 +177,5 @@ public sealed class Database : IAsyncDisposable
 }
 
 /// <summary>An application as one release describes it, with the only ways to its records and to the roles that people have in it.</summary>
-/// <param name="Release">The number of the release, or 0 when it is none.</param>
-public sealed record ReleasedApplication(int Release, Application Application, Records Records, People People);
+/// <param name="Release">The default when it is none.</param>
+public sealed record ReleasedApplication(ReleaseMark Release, Application Application, Records Records, People People);

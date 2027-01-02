@@ -7,7 +7,7 @@ namespace Slipway.Server.Data;
 /// longer the newest gets nothing and changes nothing, and has to begin again with the newest. It is asked here and not
 /// where somebody comes in, so that it holds for every way in, also for those that are still to come.
 /// </summary>
-internal sealed class DataOfRelease(NpgsqlDataSource source, string application, int release)
+internal sealed class DataOfRelease(NpgsqlDataSource source, string application, ReleaseMark release)
 {
     // Any number will do, as long as nothing else in this database locks it together with an application.
     private const int Writing = 1397508433;
@@ -17,8 +17,7 @@ internal sealed class DataOfRelease(NpgsqlDataSource source, string application,
 
     private static readonly string _withOthers = $"SELECT pg_advisory_xact_lock_shared({Writing}, hashtext($1))";
 
-    /// <summary>The number of the release, or 0 when it is none.</summary>
-    public int Release => release;
+    public ReleaseMark Release => release;
 
     /// <summary>Reads something. It goes on while another release is being made, until that changes a table that it needs.</summary>
     /// <param name="read">Changes nothing, since it can be asked twice.</param>
@@ -61,15 +60,14 @@ internal sealed class DataOfRelease(NpgsqlDataSource source, string application,
         await using (var batch = new NpgsqlBatch(connection))
         {
             // Two statements, so that the second sees what was released while the first waited.
-            foreach (var one in (string[])[_withOthers, Releases.NewestNumber])
+            foreach (var one in (string[])[_withOthers, Releases.NewestMark])
             {
                 batch.BatchCommands.Add(new NpgsqlBatchCommand(one) { Parameters = { new() { Value = application } } });
             }
 
             await using var reader = await batch.ExecuteReaderAsync(cancel);
             await reader.NextResultAsync(cancel);
-            await reader.ReadAsync(cancel);
-            if (reader.GetInt32(0) != release)
+            if (await Releases.MarkAsync(reader, cancel) != release)
             {
                 throw new OldReleaseException();
             }
@@ -92,8 +90,9 @@ internal sealed class DataOfRelease(NpgsqlDataSource source, string application,
 
     private async Task<bool> IsNewestAsync(NpgsqlConnection connection, CancellationToken cancel)
     {
-        await using var ask = new NpgsqlCommand(Releases.NewestNumber, connection) { Parameters = { new() { Value = application } } };
-        return await ask.ExecuteScalarAsync(cancel) is int newest && newest == release;
+        await using var ask = new NpgsqlCommand(Releases.NewestMark, connection) { Parameters = { new() { Value = application } } };
+        await using var reader = await ask.ExecuteReaderAsync(cancel);
+        return await Releases.MarkAsync(reader, cancel) == release;
     }
 }
 

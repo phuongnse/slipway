@@ -53,7 +53,7 @@ public sealed class Records
     }
 
     /// <summary>The number of the release by which all of this is done, or 0 when it is none.</summary>
-    public int Release => _data.Release;
+    public int Release => _data.Release.Number;
 
     /// <param name="page">Which page, from 0.</param>
     /// <param name="only">The condition for a record to be in the list, or null when all are.</param>

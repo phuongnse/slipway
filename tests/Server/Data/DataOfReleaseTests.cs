@@ -77,7 +77,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
     public async Task Nothing_is_done_with_roles_by_an_old_release(string what)
     {
         await ReleasedAsync();
-        var people = _opened.PeopleOf(_application, 1);
+        var people = _opened.PeopleOf(_application, await NewestAsync());
         var person = await people.MeetAsync("issuer", "2", "Another", Cancel);
         await people.GiveAsync(person, "reader", Cancel);
         var session = await people.StartSessionAsync(person, "staff", null, TimeSpan.FromHours(1), Cancel);
@@ -91,7 +91,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         // Who somebody is has to do with no release, and whoever signs out is signed out.
         Assert.Equal(person, await people.MeetAsync("issuer", "2", "Another", Cancel));
         await people.EndSessionAsync(session);
-        Assert.Null(await _opened.PeopleOf(_application, 2).FindAsync(session, "staff"));
+        Assert.Null(await _opened.PeopleOf(_application, await NewestAsync()).FindAsync(session, "staff"));
 
         Task<IReadOnlyList<string>> RolesAsync() => Postgres.ReadAsync(_database, "SELECT role FROM slipway.person_role ORDER BY 1");
     }
@@ -167,7 +167,7 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
         var application = Companies.With(Companies.Code);
         application = application with { Entities = new Dictionary<string, Entity> { ["company"] = application.Entities["company"] with { Rows = [Companies.Rows("lines", Companies.Days) with { Required = false }] } } };
         // Long enough for both to hold on to what the other wants before PostgreSQL looks. Then it ends the one who reads.
-        await Postgres.RunAsync(_database, "DO $$ BEGIN EXECUTE format($f$ALTER DATABASE %I SET deadlock_timeout = '2s'$f$, current_database()); END $$");
+        await ShortDeadlockTimeoutAsync();
         var records = await _opened.FitAsync(application, Cancel);
         var company = await AddAsync(records);
         await using var release = await HoldAsync($"SET deadlock_timeout = '1min'; LOCK TABLE {Companies.Table("company.lines")} IN ACCESS EXCLUSIVE MODE");
@@ -178,6 +178,41 @@ public sealed class DataOfReleaseTests : IAsyncLifetime
 
         Assert.Equal("A1", (await reading).Values["code"]);
     }
+
+    [Fact]
+    public async Task A_release_that_waits_for_a_reader_who_waits_for_it_begins_again_and_is_made()
+    {
+        var application = WithLines(Companies.Code);
+        // Long enough for both to hold on to what the other wants before PostgreSQL looks. Then it ends the release.
+        await ShortDeadlockTimeoutAsync();
+        await _opened.ReleaseAsync(application, new Dictionary<string, string>(), Cancel);
+        await using var reader = await HoldAsync($"SET deadlock_timeout = '1min'; LOCK TABLE {Companies.Table("company.lines")} IN ACCESS SHARE MODE");
+
+        var next = WithLines(Companies.Code, Companies.Days);
+        var releasing = _opened.ReleaseAsync(next, new Dictionary<string, string> { ["2"] = "" }, Cancel);
+        await WaitingAsync();
+        await reader.EndAsync($"LOCK TABLE {Companies.Table("company")} IN ACCESS SHARE MODE");
+
+        Assert.Equal(2, (await releasing).Newest.Number);
+        Assert.Equal(
+            ["days", "days"],
+            await Postgres.ReadAsync(_database, "SELECT column_name::text FROM information_schema.columns WHERE table_schema = 'app-companies' AND column_name = 'days'"));
+    }
+
+    /// <summary>Companies with rows, which both have these fields.</summary>
+    private static Application WithLines(params Field[] fields)
+    {
+        var application = Companies.With(fields);
+        return application with
+        {
+            Entities = new Dictionary<string, Entity> { ["company"] = application.Entities["company"] with { Rows = [Companies.Rows("lines", fields) with { Required = false }] } },
+        };
+    }
+
+    private Task ShortDeadlockTimeoutAsync() =>
+        Postgres.RunAsync(_database, "DO $$ BEGIN EXECUTE format($f$ALTER DATABASE %I SET deadlock_timeout = '2s'$f$, current_database()); END $$");
+
+    private async Task<ReleaseMark> NewestAsync() => (await _opened.ReleasesOf(_application.Name).NewestAsync(Cancel))!.Mark;
 
     /// <summary>Companies with a workflow, and a sign-in through which people can have come.</summary>
     private static Application WithWorkflow()

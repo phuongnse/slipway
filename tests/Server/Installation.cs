@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Slipway.Model;
@@ -145,19 +146,7 @@ internal sealed class Installation : IAsyncDisposable
     }
 
     /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>
-    public void CloseBrowsersThatAsk(string path)
-    {
-        var validate = Sessions.Events.OnValidatePrincipal;
-        Sessions.Events.OnValidatePrincipal = context =>
-        {
-            if (context.Request.Path == path)
-            {
-                context.HttpContext.RequestAborted = new CancellationToken(canceled: true);
-            }
-
-            return validate(context);
-        };
-    }
+    public void CloseBrowsersThatAsk(string path) => Sessions.CookieManager = new ClosedBrowsers(Sessions.CookieManager, path);
 
     /// <summary>Where the database is, for a test that holds something there.</summary>
     public string Database => _database;
@@ -225,6 +214,24 @@ internal sealed class Installation : IAsyncDisposable
         }
 
         return copy;
+    }
+
+    /// <summary>The browser is gone as soon as its cookie is read, which comes before anything is done for it.</summary>
+    private sealed class ClosedBrowsers(ICookieManager cookies, string path) : ICookieManager
+    {
+        public string? GetRequestCookie(HttpContext context, string key)
+        {
+            if (context.Request.Path == path)
+            {
+                context.RequestAborted = new CancellationToken(canceled: true);
+            }
+
+            return cookies.GetRequestCookie(context, key);
+        }
+
+        public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options) => cookies.AppendResponseCookie(context, key, value, options);
+
+        public void DeleteCookie(HttpContext context, string key, CookieOptions options) => cookies.DeleteCookie(context, key, options);
     }
 
     private sealed class LaterClock(TimeSpan by) : TimeProvider

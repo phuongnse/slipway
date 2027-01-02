@@ -47,7 +47,7 @@ When you are done, `docker compose down` stops both and keeps the records, the p
 
 `samples/trade-permits` is an application: a folder of files that describe it. Slipway does not run the folder itself. You release it, which puts all of its files into the database, and the newest release is what runs.
 
-To change the application, change its files and release the folder again. Slipway first checks the files, the settings and the records that are there. When something is wrong, it tells you all of it, and nothing is released. Otherwise the release counts at once, on every server and for whatever is done from then on. Nobody has to start anything again or to sign in again. Whoever has a page open from before is told to load it again.
+To change the application, change its files and release the folder again. Slipway first checks the files, the settings and the records that are there. When something is wrong, it tells you all of it, and nothing is released. Otherwise the release counts at once, on every server and for whatever is done from then on. People stay signed in, unless the release changes how they sign in. Nothing has to be started again, unless the release needs a new setting (see below). Whoever has a page open from before is told to load it again.
 
 A field, a kind of rows or an entity that you take out of the application goes from the database too when nothing is in it. When something is, the release is refused.
 

@@ -36,6 +36,29 @@ public class ReleasesTests
     }
 
     [Fact]
+    public async Task Whoever_signs_out_of_a_page_whose_site_has_another_sign_in_by_now_is_signed_out()
+    {
+        await using var slipway = await Installation.StartAsync(null, Installation.SignIn("guests", await Keycloak.GuestsAsync()));
+        await using var keeper = await OpenPage.WithRoleAsync(slipway, "programme-keeper");
+        await Expect(keeper.Button("Add")).ToBeVisibleAsync();
+        await slipway.ChangeAsync(
+            ("sign-ins/guests.json", """{ "label": { "vi": "Khách", "en": "Guests" } }"""),
+            ("sites/office.json", """{ "label": { "vi": "Khách", "en": "Guests" }, "signIn": "guests", "pages": ["companies"] }"""),
+            ("sites/branch.json", """{ "label": { "vi": "Chi nhánh", "en": "Branch" }, "signIn": "officers", "pages": ["companies"] }"""));
+
+        // One session is of this browser, and one of that with which the role was given.
+        Assert.Equal(["2"], await SessionsAsync());
+
+        await keeper.Button("Sign out").ClickAsync();
+
+        // Back where people choose a site.
+        await Expect(keeper.Page.GetByRole(AriaRole.Heading, new() { Name = "Where do you want to go?" })).ToBeVisibleAsync();
+        Assert.Equal(["1"], await SessionsAsync());
+
+        Task<IReadOnlyList<string>> SessionsAsync() => slipway.ReadSqlAsync("SELECT count(*)::text FROM slipway.session");
+    }
+
+    [Fact]
     public async Task Whoever_sorts_a_list_from_the_release_before_is_led_to_the_new_one()
     {
         await using var slipway = await Installation.StartAsync();

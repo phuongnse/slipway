@@ -165,7 +165,7 @@ internal static class Commands
         {
             var release = await releases.NewestAsync();
             var read = Release.Read(application, release);
-            var people = database.PeopleOf(read, release!.Number);
+            var people = database.PeopleOf(read, release!.Mark);
             try
             {
                 return words is [var command, var role, var name]

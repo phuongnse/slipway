@@ -16,6 +16,13 @@ internal static class RecordsApi
 {
     private const string OfRelease = "Slipway-Release";
 
+    /// <summary>Tells a page of another release than this one that it is old, at whichever address it asks for something.</summary>
+    public static void UseOfRelease(this IApplicationBuilder app, int release) => app.Use((context, next) =>
+        context.Request.Path.StartsWithSegments("/api")
+            && context.Request.Headers.TryGetValue(OfRelease, out var shown) && shown != release.ToString(CultureInfo.InvariantCulture)
+                ? Tell(Refusal.NewRelease, []).ExecuteAsync(context)
+                : next(context));
+
     public static void MapRecords(this IEndpointRouteBuilder api)
     {
         var records = api.MapGroup("/records/{entity}").AddEndpointFilter(TellRefusalAsync);
@@ -86,12 +93,6 @@ internal static class RecordsApi
 
     private static async ValueTask<object?> TellRefusalAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        var records = context.HttpContext.RequestServices.GetRequiredService<Records>();
-        if (context.HttpContext.Request.Headers.TryGetValue(OfRelease, out var shown) && shown != records.Release.ToString(CultureInfo.InvariantCulture))
-        {
-            return Tell(Refusal.NewRelease, []);
-        }
-
         try
         {
             return await next(context);
@@ -105,9 +106,9 @@ internal static class RecordsApi
         {
             return Tell(refused.Refusal, refused.Problems);
         }
-
-        static JsonHttpResult<Refused> Tell(Refusal refusal, IReadOnlyList<FieldProblem> problems) => TypedResults.Json(new Refused(refusal, problems), statusCode: _statuses[refusal]);
     }
+
+    private static JsonHttpResult<Refused> Tell(Refusal refusal, IReadOnlyList<FieldProblem> problems) => TypedResults.Json(new Refused(refusal, problems), statusCode: _statuses[refusal]);
 }
 
 /// <param name="Total">How many there are on all pages.</param>

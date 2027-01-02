@@ -18,8 +18,8 @@ public sealed partial class RunningReleases(Database database, string name, ICon
     private volatile RunningRelease? _running;
 
     // The release that cannot be used here, whatever is tried, and the last one of which the log says that it could not.
-    private int? _unusable;
-    private int? _told;
+    private ReleaseMark? _unusable;
+    private ReleaseMark? _told;
 
     /// <summary>What the release that runs now consists of.</summary>
     public IServiceProvider Services => _running!.Services;
@@ -40,6 +40,9 @@ public sealed partial class RunningReleases(Database database, string name, ICon
             catch (OldReleaseException) when (!context.Response.HasStarted)
             {
                 // Another one came just after this was asked, and nothing has been done. So it begins again, as if it came later.
+                // What the old one has chosen for the address would lead the new one too, so that is taken away.
+                context.SetEndpoint(null);
+                context.Request.RouteValues.Clear();
                 context.Response.Clear();
             }
             finally
@@ -103,7 +106,7 @@ public sealed partial class RunningReleases(Database database, string name, ICon
         }
     }
 
-    private async Task<RunningRelease?> TryTakeUpAsync(int newest)
+    private async Task<RunningRelease?> TryTakeUpAsync(ReleaseMark newest)
     {
         try
         {
@@ -113,7 +116,7 @@ public sealed partial class RunningReleases(Database database, string name, ICon
         {
             if (_told != newest)
             {
-                CannotBeUsed(log, newest, name, refused.Message);
+                CannotBeUsed(log, newest.Number, name, refused.Message);
                 _told = newest;
             }
 
@@ -178,6 +181,8 @@ internal sealed class RunningRelease
 
         var app = new ApplicationBuilder(_services);
         app.UsePolicy();
+        // Before an address is looked for, since the one of an old page can be gone.
+        app.UseOfRelease(Release.Number);
         app.UseRouting();
         app.UseAuthentication();
         app.UseAuthorization();
@@ -190,11 +195,14 @@ internal sealed class RunningRelease
 
         var closed = new ApplicationBuilder(_services);
         closed.UsePolicy();
+        closed.UseRouting();
+        // Whoever signs out is signed out, whatever else happens.
+        closed.UseEndpoints(addresses => addresses.MapSignOut(released.Application, isUsable: false));
         closed.Run(Screen.SayNotUsableAsync);
         _refuse = closed.Build();
     }
 
-    public int Release { get; }
+    public ReleaseMark Release { get; }
 
     public IServiceProvider Services => _services;
 
@@ -221,7 +229,7 @@ internal sealed class RunningRelease
         }
     }
 
-    /// <param name="isUsable">Otherwise it only says that the application cannot be used, since a newer release cannot be.</param>
+    /// <param name="isUsable">Otherwise it only signs people out and else says that the application cannot be used, since a newer release cannot be.</param>
     public async Task ServeAsync(HttpContext context, bool isUsable)
     {
         var ofServer = context.RequestServices;

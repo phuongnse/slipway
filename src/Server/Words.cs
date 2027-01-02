@@ -20,6 +20,7 @@ internal sealed record Words
         BelongsToNotOne = what => $"This account cannot be used, since it does not name exactly one “{what}”.",
         NotThisAccount = signIn => $"This account cannot be used for “{signIn}”.",
         SignedOutHere = signIn => $"You have signed out of Slipway. In this browser you can still be signed in to your account for “{signIn}”.",
+        SignedOut = "You have signed out of Slipway. In this browser you can still be signed in to your account.",
         AnotherAccount = "Use another account",
         ToFirstPage = "Go to the first page",
         Again = "Try again",
@@ -36,6 +37,7 @@ internal sealed record Words
         BelongsToNotOne = what => $"Không dùng được tài khoản này vì nó không cho biết đúng một “{what}”.",
         NotThisAccount = signIn => $"Không dùng được tài khoản này cho “{signIn}”.",
         SignedOutHere = signIn => $"Bạn đã đăng xuất khỏi Slipway. Trên trình duyệt này, tài khoản của bạn ở “{signIn}” có thể vẫn đang đăng nhập.",
+        SignedOut = "Bạn đã đăng xuất khỏi Slipway. Trên trình duyệt này, tài khoản của bạn có thể vẫn đang đăng nhập.",
         AnotherAccount = "Dùng tài khoản khác",
         ToFirstPage = "Về trang đầu",
         Again = "Thử lại",
@@ -59,6 +61,8 @@ internal sealed record Words
     public required Func<string, string> NotThisAccount { get; init; }
 
     public required Func<string, string> SignedOutHere { get; init; }
+
+    public required string SignedOut { get; init; }
 
     public required string AnotherAccount { get; init; }
 

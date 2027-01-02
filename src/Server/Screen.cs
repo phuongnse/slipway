@@ -42,10 +42,10 @@ internal static class Screen
     public static void MapScreen(this IEndpointRouteBuilder app, Application application)
     {
         app.MapGet("/", context => BeginAsync(context, application));
+        app.MapSignOut(application, isUsable: true);
         foreach (var (name, site) in application.Sites)
         {
             var address = $"/{application.Name}/{name}";
-            app.MapPost($"{address}/sign-out", context => SignIn.LeaveAsync(context, site.SignIn));
             app.MapGet($"{address}/{{page?}}", (HttpContext context, string? page) => WhenSignedInAsync(context, site.SignIn, _ =>
                 page is null || site.Pages.Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
 
@@ -59,6 +59,14 @@ internal static class Screen
 
         app.MapGet($"/{application.Name}/{{**other}}", SayNoPageAsync);
     }
+
+    /// <summary>
+    /// Signing out, from the page of any site, also one that the release does not have, since the page can be from before.
+    /// </summary>
+    /// <param name="isUsable">Otherwise nothing that this release says of its sites counts.</param>
+    public static void MapSignOut(this IEndpointRouteBuilder app, Application application, bool isUsable) =>
+        app.MapPost($"/{application.Name}/{{site}}/sign-out", (HttpContext context, string site) =>
+            SignIn.LeaveAsync(context, isUsable ? application.Sites.GetValueOrDefault(site)?.SignIn : null));
 
     /// <summary>A page that says one thing and leads to the beginning, in the language of the browser as far as Slipway speaks it.</summary>
     public static Task SayAsync(HttpContext context, int status, Func<Words, (string What, string Link)> say) => SayAsync(context, status, words =>
@@ -80,7 +88,7 @@ internal static class Screen
         return ShowAsync(context, $"""<template lang="{words.Language}" data-sign="{sign}"><h1>{HtmlEncoder.Default.Encode(what)}</h1>{ways}</template>""");
     }
 
-    /// <summary>For every address while the newest release cannot be used here. What the browser's part asks for gets no page.</summary>
+    /// <summary>For every address but that of signing out while the newest release cannot be used here. What the browser's part asks for gets no page.</summary>
     public static Task SayNotUsableAsync(HttpContext context)
     {
         if (!context.Request.Path.StartsWithSegments("/api"))

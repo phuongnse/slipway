@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.Extensions.Options;
 using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Slipway.Model;
@@ -35,6 +36,9 @@ internal static partial class SignIn
     // In an address, that whoever opens it wants to choose the account with which they sign in.
     private const string AnotherAccount = "another-account";
 
+    // In the address of signing out, the sign-in of the page from which somebody does that. web/src/Site.tsx says it.
+    private const string OfPage = "sign-in";
+
     private static readonly TimeSpan _length = TimeSpan.FromHours(12);
 
     /// <summary>Whoever asks as somebody names the sign-in, whose cookie has its name. Nobody is known without that.</summary>
@@ -44,9 +48,10 @@ internal static partial class SignIn
         foreach (var (name, settings) in signIns)
         {
             var asked = AskedOf(settings, application.SignIns[name].BelongsTo);
+            ways.Services.AddOptions<CookieAuthenticationOptions>(name).Configure<IDataProtectionProvider>((options, keys) => options.TicketDataFormat = TicketsOf(keys, name));
             ways.AddCookie(name, options =>
             {
-                options.Cookie.Name = $"slipway.{application.Name}.{name}";
+                options.Cookie.Name = CookieOf(application, name);
                 options.Cookie.HttpOnly = true;
                 options.Cookie.SameSite = SameSiteMode.Lax;
                 options.ExpireTimeSpan = _length;
@@ -66,7 +71,7 @@ internal static partial class SignIn
                 options.RequireHttpsMetadata = settings.Address.Scheme == Uri.UriSchemeHttps;
                 options.ClientId = settings.Client;
                 options.ClientSecret = settings.Secret;
-                options.SignInScheme = options.SignOutScheme = name;
+                options.SignInScheme = name;
                 // Each has an address of its own for the way back, by which the answer finds the sign-in that asked.
                 options.CallbackPath = $"/signin-{name}";
                 options.SignedOutCallbackPath = $"/signout-callback-{name}";
@@ -111,24 +116,43 @@ internal static partial class SignIn
     /// Ends the session here, so that a copy of the cookie is worth nothing either, and then where people sign in, or the
     /// next click would sign the same person in again. Not everybody who vouches for people lets them sign out from
     /// elsewhere. Google does not, and then Slipway says that only the session here has ended.
+    /// <para>It asks nothing of a release, since the cookie itself says which session it is. So it works also when the
+    /// newest release cannot be used, no longer has the site of the page, or gives that another sign-in.</para>
     /// </summary>
-    public static async Task LeaveAsync(HttpContext context, string signIn)
+    /// <param name="ofSite">The sign-in that the release which runs gives the site, or null when it cannot say.</param>
+    public static async Task LeaveAsync(HttpContext context, string? ofSite)
     {
-        if ((await context.AuthenticateAsync(signIn)).Principal?.FindFirst(SessionClaim) is { } session)
+        var application = context.RequestServices.GetRequiredService<Application>();
+        // The page says by which one it knows the person, since the site can have another by now.
+        var named = context.Request.Query[OfPage] is [{ Length: > 0 } ofPage] ? ofPage : ofSite;
+        // When neither says it, every session that the browser shows ends: rather one too many than that the one stays.
+        var ended = new List<(string SignIn, string? IdToken)>();
+        foreach (var signIn in named is null ? CarriedBy(context, application) : [named])
         {
-            await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value));
+            if (await EndAsync(context, application, signIn) is { } one)
+            {
+                ended.Add(one);
+            }
         }
 
-        await context.SignOutAsync(signIn);
-        await GoAsync(context, signIn, async () =>
+        var left = named ?? (ended is [var only] ? only.SignIn : null);
+        if (left is null || !application.SignIns.ContainsKey(left))
         {
-            if ((await ProviderAsync(context, signIn)).EndSessionEndpoint is { Length: > 0 })
+            // There is nowhere to go on to from here.
+            await Screen.SayAsync(context, StatusCodes.Status200OK, words => (words.SignedOut, words.ToFirstPage));
+            return;
+        }
+
+        await GoAsync(context, left, async () =>
+        {
+            if ((await ProviderAsync(context, left)).EndSessionEndpoint is { Length: > 0 } end)
             {
-                await context.SignOutAsync(ProviderOf(signIn), new AuthenticationProperties { RedirectUri = "/" });
+                var options = context.RequestServices.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get(ProviderOf(left));
+                context.Response.Redirect(SignOutThereAt(context, options, end, ended.Find(one => one.SignIn == left).IdToken));
             }
             else
             {
-                await Screen.SayAsync(context, StatusCodes.Status200OK, words => (words.SignedOutHere(LabelOf(context, signIn)), words.ToFirstPage));
+                await Screen.SayAsync(context, StatusCodes.Status200OK, words => (words.SignedOutHere(LabelOf(context, left)), words.ToFirstPage));
             }
         });
     }
@@ -200,17 +224,57 @@ internal static partial class SignIn
     {
         // The way back from signing out is the same as for whoever signs out, so that one address is registered for both.
         var another = provider.EndSessionEndpoint is { Length: > 0 } end
-            ? new OpenIdConnectMessage
-            {
-                IssuerAddress = end,
-                IdTokenHint = idToken,
-                PostLogoutRedirectUri = $"{context.Request.Scheme}://{context.Request.Host}{context.Options.SignedOutCallbackPath}",
-                // It says where that way goes on to.
-                State = context.Options.StateDataFormat.Protect(new AuthenticationProperties { RedirectUri = "/" }),
-            }.CreateLogoutRequestUrl()
+            ? SignOutThereAt(context.HttpContext, context.Options, end, idToken)
             : $"{context.Properties!.RedirectUri}?{AnotherAccount}";
         return Screen.SayAsync(context.HttpContext, StatusCodes.Status403Forbidden, words => (why(words), [(words.AnotherAccount, another)]));
     }
+
+    /// <returns>The address that signs somebody out where they sign in, and leads from there to the beginning of Slipway.</returns>
+    private static string SignOutThereAt(HttpContext context, OpenIdConnectOptions options, string end, string? idToken) => new OpenIdConnectMessage
+    {
+        IssuerAddress = end,
+        IdTokenHint = idToken,
+        PostLogoutRedirectUri = $"{context.Request.Scheme}://{context.Request.Host}{options.SignedOutCallbackPath}",
+        // It says where that way goes on to.
+        State = options.StateDataFormat.Protect(new AuthenticationProperties { RedirectUri = "/" }),
+    }.CreateLogoutRequestUrl();
+
+    /// <summary>Ends the session of one sign-in and takes its cookie from the browser, whether or not the release has that sign-in.</summary>
+    /// <returns>The sign-in with the token that signing out there needs, or null when the browser shows no session of it.</returns>
+    private static async Task<(string SignIn, string? IdToken)?> EndAsync(HttpContext context, Application application, string signIn)
+    {
+        var cookie = CookieOf(application, signIn);
+        var cookies = application.SignIns.ContainsKey(signIn)
+            ? context.RequestServices.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get(signIn).CookieManager
+            : new ChunkingCookieManager();
+        if (cookies.GetRequestCookie(context, cookie) is not { } kept)
+        {
+            return null;
+        }
+
+        // With the same rules as the one that gave it.
+        cookies.DeleteCookie(context, cookie, new CookieOptions { HttpOnly = true, SameSite = SameSiteMode.Lax, Secure = context.Request.IsHttps });
+        if (TicketsOf(context.RequestServices.GetRequiredService<IDataProtectionProvider>(), signIn).Unprotect(kept) is not { } ticket
+            || ticket.Principal.FindFirst(SessionClaim) is not { } session)
+        {
+            return null;
+        }
+
+        await PeopleOf(context).EndSessionAsync(Guid.Parse(session.Value));
+        return (signIn, ticket.Properties.GetTokenValue(OpenIdConnectParameterNames.IdToken));
+    }
+
+    private static string CookieOf(Application application, string signIn) => $"slipway.{application.Name}.{signIn}";
+
+    /// <returns>What may be a sign-in of which the browser has a cookie, also one that the release does not have.</returns>
+    private static IEnumerable<string> CarriedBy(HttpContext context, Application application)
+    {
+        var begin = CookieOf(application, "");
+        return context.Request.Cookies.Keys.Where(cookie => cookie.StartsWith(begin, StringComparison.Ordinal)).Select(cookie => cookie[begin.Length..]);
+    }
+
+    /// <summary>How a session stands in its cookie. Any release can read that of any sign-in, whose cookie no other one can be taken for.</summary>
+    private static TicketDataFormat TicketsOf(IDataProtectionProvider keys, string signIn) => new(keys.CreateProtector("Slipway.Session", signIn));
 
     private static async Task KnowAgainAsync(CookieValidatePrincipalContext context, string signIn, string asked)
     {

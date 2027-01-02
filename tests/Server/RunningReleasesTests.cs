@@ -161,6 +161,104 @@ public sealed class RunningReleasesTests : IAsyncLifetime
     }
 
     [Fact]
+    public async Task Whoever_signs_out_while_the_release_cannot_be_used_here_is_signed_out()
+    {
+        using var copy = Copy(null);
+        // This server was started without the settings of another sign-in.
+        await _slipway.ChangeAsync(_guests);
+
+        using var left = await _keeper.Http.PostAsync("/permits/office/sign-out", null, Cancel);
+
+        Assert.Empty(_keeper.Cookies.GetCookies(_slipway.Address));
+        await _slipway.ChangeAsync();
+        // Also where they sign in, or the next one at this browser would get in without a password.
+        using var again = await _keeper.Http.GetAsync("/permits/office/companies", Cancel);
+        Assert.Contains("type=\"password\"", await again.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
+        using var asked = await copy.GetAsync(Site, Cancel);
+        Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
+    }
+
+    [Theory]
+    // A page says which sign-in it knows the person by. Where nothing says it, every session of the browser ends.
+    [InlineData(true, "?sign-in=officers")]
+    [InlineData(false, "?sign-in=officers")]
+    [InlineData(true, "")]
+    public async Task Whoever_signs_out_of_a_page_whose_site_is_gone_or_has_another_sign_in_is_signed_out(bool isGone, string said)
+    {
+        await _slipway.RestartAsync(Installation.SignIn("guests", await Keycloak.GuestsAsync()));
+        using var browser = Copy(null);
+        var folder = WithoutTheOfficeAsItWas(isGone);
+        Assert.Equal(0, (await _slipway.CommandWithSettingsAsync(["release", folder, .. Installation.SignIn("guests", await Keycloak.GuestsAsync())])).Code);
+        Directory.Delete(folder, recursive: true);
+        using (var before = await browser.GetAsync("/api/permits/branch", Cancel))
+        {
+            Assert.Equal(HttpStatusCode.OK, before.StatusCode);
+        }
+
+        // The browser keeps sending the cookie, as a copy of it would.
+        using var left = await browser.PostAsync($"/permits/office/sign-out{said}", null, Cancel);
+
+        using var asked = await browser.GetAsync("/api/permits/branch", Cancel);
+        Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
+    }
+
+    [Theory]
+    [InlineData(true, HttpStatusCode.NotFound)]
+    [InlineData(false, HttpStatusCode.Unauthorized)]
+    public async Task A_request_that_a_release_overtakes_is_led_by_the_addresses_and_sign_in_of_the_new_one(bool isGone, HttpStatusCode answered)
+    {
+        await _slipway.RestartAsync(Installation.SignIn("guests", await Keycloak.GuestsAsync()));
+        using var browser = Copy(null);
+        Assert.Equal((1, "Office"), await SeenAsync(browser));
+        var folder = WithoutTheOfficeAsItWas(isGone);
+        var (_, files, problems) = Slipway.Model.ApplicationFolder.Read(folder);
+        Directory.Delete(folder, recursive: true);
+        Assert.Empty(problems);
+
+        // The request waits for its session, which it asks for after it has found its address.
+        await using var source = Npgsql.NpgsqlDataSource.Create(_slipway.Database);
+        await using var releasing = await source.OpenConnectionAsync(Cancel);
+        await using var transaction = await releasing.BeginTransactionAsync(Cancel);
+        await using (var hold = new Npgsql.NpgsqlCommand("LOCK TABLE slipway.session IN ACCESS EXCLUSIVE MODE", releasing))
+        {
+            await hold.ExecuteNonQueryAsync(Cancel);
+        }
+
+        var asking = browser.GetAsync(Site, Cancel);
+        while ((await _slipway.ReadSqlAsync("SELECT count(*)::text FROM pg_locks WHERE NOT granted")) is ["0"])
+        {
+            await Task.Delay(10, Cancel);
+        }
+
+        await using (var release = new Npgsql.NpgsqlCommand("INSERT INTO slipway.release (application, number, files) VALUES ('permits', 2, $1::jsonb)", releasing)
+        {
+            Parameters = { new() { Value = JsonSerializer.Serialize(files) } },
+        })
+        {
+            await release.ExecuteNonQueryAsync(Cancel);
+        }
+
+        await transaction.CommitAsync(Cancel);
+
+        using var answer = await asking;
+        Assert.Equal(answered, answer.StatusCode);
+    }
+
+    [Fact]
+    public async Task A_page_of_a_site_that_is_gone_is_told_to_load_again()
+    {
+        var folder = WithoutTheOfficeAsItWas(isGone: true);
+        Assert.Equal(0, (await _slipway.ReleaseAsync(folder)).Code);
+        Directory.Delete(folder, recursive: true);
+
+        foreach (var request in (HttpRequestMessage[])[new(HttpMethod.Get, Site), new(HttpMethod.Get, Companies), Adding("A1")])
+        {
+            request.Headers.Add("Slipway-Release", "1");
+            await IsOutOfDateAsync(await _keeper.Http.SendAsync(request, Cancel));
+        }
+    }
+
+    [Fact]
     public async Task A_release_that_cannot_be_used_here_is_told_to_everybody_until_one_comes_that_can()
     {
         // This server was started without the settings of another sign-in.
@@ -190,6 +288,13 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         await _slipway.RunSqlAsync("DELETE FROM slipway.release WHERE number = 2");
 
         Assert.Equal((1, "Office"), await SeenAsync(_keeper.Http));
+
+        // The next one gets the number that another one has had, and counts all the same, also before anything else was asked.
+        await _slipway.ChangeAsync(Called("Second"));
+        Assert.Equal((2, "Second"), await SeenAsync(_keeper.Http));
+        await _slipway.RunSqlAsync("DELETE FROM slipway.release WHERE number = 2");
+        await _slipway.ChangeAsync(Called("Other"));
+        Assert.Equal((2, "Other"), await SeenAsync(_keeper.Http));
     }
 
     [Fact]
@@ -216,6 +321,19 @@ public sealed class RunningReleasesTests : IAsyncLifetime
 
     private static (string, string) Called(string label) =>
         ("sites/office.json", $$"""{ "label": { "vi": "{{label}}", "en": "{{label}}" }, "signIn": "officers", "pages": ["companies"] }""");
+
+    /// <returns>A folder in which the office is gone, or knows people by another sign-in. The officers have another site, the branch.</returns>
+    private static string WithoutTheOfficeAsItWas(bool isGone)
+    {
+        var branch = ("sites/branch.json", """{ "label": { "vi": "Chi nhánh", "en": "Branch" }, "signIn": "officers", "pages": ["companies"] }""");
+        var folder = Installation.CopyWith(isGone ? [branch] : [.. _guests, branch, ("sites/office.json", _guests[1].Item2)]);
+        if (isGone)
+        {
+            File.Delete(Path.Combine(folder, "sites/office.json"));
+        }
+
+        return folder;
+    }
 
     private static HttpRequestMessage Adding(string code) =>
         new(HttpMethod.Post, Companies) { Content = JsonContent.Create(new { values = new { code, name = "First" } }) };
