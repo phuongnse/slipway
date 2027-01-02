@@ -124,7 +124,7 @@ public sealed partial class SiteTests : IAsyncLifetime
     [Theory]
     [InlineData("/apps/permits/shop")]
     [InlineData("/apps/permits/office/products")]
-    [InlineData("/other/office/companies")]
+    [InlineData("/apps/other/office/companies")]
     public async Task A_page_that_does_not_exist_is_not_found(string address)
     {
         using var officer = await _slipway.SignedInAsync("officer", "officer");

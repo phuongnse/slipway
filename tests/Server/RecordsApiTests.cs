@@ -121,7 +121,7 @@ public sealed class RecordsApiTests : IAsyncLifetime
     }
 
     [Theory]
-    [InlineData("/api/other/office/records/company", HttpStatusCode.NotFound)]
+    [InlineData("/api/apps/other/office/records/company", HttpStatusCode.NotFound)]
     [InlineData("/api/apps/permits/office/records/product", HttpStatusCode.Forbidden)]
     [InlineData("/api/apps/permits/office/records/company?page=-1", HttpStatusCode.BadRequest)]
     [InlineData("/api/apps/permits/office/records/company?sort=colour", HttpStatusCode.UnprocessableEntity)]

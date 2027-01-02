@@ -20,7 +20,7 @@ internal static class Screen
     /// every address is Slipway's own, and a name that people give only comes after one, so they may give any.
     /// web/src/main.tsx takes it apart.
     /// </returns>
-    public static string PathOf(Application application) => $"/apps/{application.Name}";
+    public static string PathOf(string application) => $"/apps/{application}";
 
     /// <returns>Whether a page asks for something, and not a person for a page.</returns>
     public static bool IsForApi(HttpRequest request) => request.Path.StartsWithSegments("/api");
@@ -55,7 +55,7 @@ internal static class Screen
         app.MapSignOut(application, isUsable: true);
         foreach (var (name, site) in application.Sites)
         {
-            var address = $"{PathOf(application)}/{name}";
+            var address = $"{PathOf(application.Name)}/{name}";
             app.MapGet($"{address}/{{page?}}", (HttpContext context, string? page) => WhenSignedInAsync(context, site.SignIn, _ =>
                 page is null || site.Pages.Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
 
@@ -66,6 +66,9 @@ internal static class Screen
                     application.OpenedFrom(site).Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
             }
         }
+
+        // Also where something is only taken, such as signing out from a site that is gone.
+        app.MapGet("/{**other}", SayNothingThereAsync);
     }
 
     /// <summary>
@@ -73,7 +76,7 @@ internal static class Screen
     /// </summary>
     /// <param name="isUsable">Otherwise nothing that this release says of its sites counts.</param>
     public static void MapSignOut(this IEndpointRouteBuilder app, Application application, bool isUsable) =>
-        app.MapPost($"{PathOf(application)}/{{site}}/sign-out", (HttpContext context, string site) =>
+        app.MapPost($"{PathOf(application.Name)}/{{site}}/sign-out", (HttpContext context, string site) =>
             SignIn.LeaveAsync(context, isUsable ? application.Sites.GetValueOrDefault(site)?.SignIn : null));
 
     /// <summary>A page that says one thing and leads to the beginning, in the language of the browser as far as Slipway speaks it.</summary>
@@ -108,10 +111,10 @@ internal static class Screen
         return Task.CompletedTask;
     }
 
-    /// <summary>For every address at which there is nothing. Only whoever opens one gets a page.</summary>
-    public static Task SayNothingThereAsync(HttpContext context)
+    /// <summary>For every address at which there is nothing to get. Only a person who opens one gets a page.</summary>
+    private static Task SayNothingThereAsync(HttpContext context)
     {
-        if (HttpMethods.IsGet(context.Request.Method) && !IsForApi(context.Request))
+        if (!IsForApi(context.Request))
         {
             return SayNoPageAsync(context);
         }
@@ -138,7 +141,7 @@ internal static class Screen
         if (application.SignIns.Count > 1)
         {
             var language = BrowserLanguage.Of(context.Request, application);
-            return SayAsync(context, StatusCodes.Status200OK, words => (words.WhereTo, sites.Select(site => (site.Value.Label[language], $"{PathOf(application)}/{site.Key}"))));
+            return SayAsync(context, StatusCodes.Status200OK, words => (words.WhereTo, sites.Select(site => (site.Value.Label[language], $"{PathOf(application.Name)}/{site.Key}"))));
         }
 
         return WhenSignedInAsync(context, sites[0].Value.SignIn, person =>
@@ -147,7 +150,7 @@ internal static class Screen
             // The page of a site says so to somebody who has no use of it yet.
             var first = sites.Select(site => SiteView.Of(release, application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
                 .FirstOrDefault(address => address is not null);
-            context.Response.Redirect($"{PathOf(application)}/{first ?? sites[0].Key}");
+            context.Response.Redirect($"{PathOf(application.Name)}/{first ?? sites[0].Key}");
             return Task.CompletedTask;
         });
     }

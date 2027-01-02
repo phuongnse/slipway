@@ -30,7 +30,7 @@ internal static class Api
     {
         foreach (var (name, site) in application.Sites)
         {
-            app.MapGroup($"/api{Screen.PathOf(application)}/{name}").RequireAuthorization(policy => policy.AddAuthenticationSchemes(site.SignIn).RequireAuthenticatedUser()).MapSite(name);
+            app.MapGroup($"/api{Screen.PathOf(application.Name)}/{name}").RequireAuthorization(policy => policy.AddAuthenticationSchemes(site.SignIn).RequireAuthenticatedUser()).MapSite(name);
         }
     }
 
@@ -63,7 +63,7 @@ internal static class Api
             return Task.CompletedTask;
         }));
         await using var app = builder.Build();
-        app.MapGroup("/api/apps/{application}/{site}").MapSite("");
+        app.MapGroup($"/api{Screen.PathOf("{application}")}/{{site}}").MapSite("");
         // It knows its addresses only once it has started.
         await app.StartAsync();
         var described = await app.Services.GetRequiredKeyedService<IOpenApiDocumentProvider>("v1").GetOpenApiDocumentAsync();

@@ -44,6 +44,8 @@ public sealed partial class PageTests : IAsyncLifetime
     [Theory]
     [InlineData("/apps/permits/shop")]
     [InlineData("/apps/other/office")]
+    // Signing out is only sent there, so there is nothing to open once the site is gone.
+    [InlineData("/apps/permits/shop/sign-out")]
     // Where the site was before its address began with /apps.
     [InlineData("/permits/office/companies")]
     public async Task A_page_that_does_not_exist_is_told_in_the_language_of_the_browser(string address) =>
