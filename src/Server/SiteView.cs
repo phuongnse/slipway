@@ -8,18 +8,20 @@ namespace Slipway.Server;
 /// A site as one person sees it, in one language. The browser draws just this: what the person may not see or do is not
 /// in it. That spares them buttons that would be refused. It protects nothing, which the records do themselves.
 /// </summary>
+/// <param name="Release">The number of the release of which this is. Whoever shows it says that again with each request for records.</param>
+/// <param name="SignIn">The sign-in by which the site knows people. Whoever shows it says that again when somebody signs out.</param>
 /// <param name="TimeZone">That of the application, such as Asia/Ho_Chi_Minh. Times are shown as they are there.</param>
 /// <param name="Color">The main colour, or null when the site has none of its own. White text on it can be read, and so can text of this colour on white.</param>
 /// <param name="Pages">In the order of the menu, and none when the person has no use of the site.</param>
 /// <param name="RecordPages">Those that show one record each, which the tables open. They are in no menu.</param>
 /// <param name="Missing">The record to which the person belongs by the sign-in, when it is not there yet, or null.</param>
-internal sealed record SiteView(string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages, MissingView? Missing)
+internal sealed record SiteView(int Release, string SignIn, string Label, string Language, string TimeZone, string? Color, IReadOnlyList<PageView> Pages, IReadOnlyList<PageView> RecordPages, MissingView? Missing)
 {
     /// <param name="own">The record to which the person belongs by the sign-in, as people see it. Only a form needs it.</param>
-    public static SiteView Of(Application application, Site site, Person person, string language, FoundRecord? own = null)
+    public static SiteView Of(int release, Application application, Site site, Person person, string language, FoundRecord? own = null)
     {
         var roles = person.Roles;
-        return new(site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)),
+        return new(release, site.SignIn, site.Label[language], language, application.TimeZone.Id, site.Theme?.Color, Of(site.Pages), Of(application.OpenedFrom(site)),
             person.Belongs is { Record: null } missing ? new MissingView(application.Entities[missing.Entity].Label[language], missing.Code) : null);
 
         PageView[] Of(IEnumerable<string> pages) =>

@@ -32,14 +32,14 @@ public sealed class People
     ];
 
     private readonly Application _application;
-    private readonly NpgsqlDataSource _source;
+    private readonly DataOfRelease _data;
     private readonly Sql _sql;
 
-    internal People(Application application, NpgsqlDataSource source, Sql sql)
+    internal People(Application application, DataOfRelease data, Sql sql)
     {
         _sql = sql;
         _application = application;
-        _source = source;
+        _data = data;
     }
 
     /// <summary>Knows somebody again who has signed in, or from now on.</summary>
@@ -47,76 +47,77 @@ public sealed class People
     /// <param name="subject">What the issuer calls them, for good.</param>
     /// <param name="name">What people call them. It can change, and two may have the same.</param>
     /// <returns>Their id in Slipway.</returns>
-    public async Task<Guid> MeetAsync(string issuer, string subject, string name, CancellationToken cancel = default)
+    public Task<Guid> MeetAsync(string issuer, string subject, string name, CancellationToken cancel = default) => _data.OfNoReleaseAsync(async connection =>
     {
-        await using var command = _source.CreateCommand(
+        await using var command = new NpgsqlCommand(
             """
             INSERT INTO slipway.person (id, issuer, subject, name) VALUES ($1, $2, $3, $4)
             ON CONFLICT (issuer, subject) DO UPDATE SET name = excluded.name RETURNING id
-            """);
+            """, connection);
         Add(command, Guid.CreateVersion7(), issuer, subject, name);
         return (Guid)(await command.ExecuteScalarAsync(cancel))!;
-    }
+    }, cancel);
 
     /// <summary>Begins a session, and forgets all whose time is over.</summary>
     /// <param name="signIn">The sign-in through which they have come. The session is worth something only there.</param>
     /// <param name="code">What the sign-in says of the record to which they belong, or null when it says nothing of that.</param>
     /// <returns>Its id, which only the browser of the person may learn.</returns>
-    public async Task<Guid> StartSessionAsync(Guid person, string signIn, string? code, TimeSpan length, CancellationToken cancel = default)
+    public Task<Guid> StartSessionAsync(Guid person, string signIn, string? code, TimeSpan length, CancellationToken cancel = default) => _data.OfNoReleaseAsync(async connection =>
     {
         var id = Guid.NewGuid();
-        await using var forget = _source.CreateCommand("DELETE FROM slipway.session WHERE until < now()");
+        await using var forget = new NpgsqlCommand("DELETE FROM slipway.session WHERE until < now()", connection);
         await forget.ExecuteNonQueryAsync(cancel);
-        await using var command = _source.CreateCommand("INSERT INTO slipway.session (id, person, until, application, sign_in, code) VALUES ($1, $2, now() + $3, $4, $5, $6)");
+        await using var command = new NpgsqlCommand("INSERT INTO slipway.session (id, person, until, application, sign_in, code) VALUES ($1, $2, now() + $3, $4, $5, $6)", connection);
         Add(command, id, person, length, _application.Name, signIn, (object?)code ?? DBNull.Value);
         await command.ExecuteNonQueryAsync(cancel);
         return id;
-    }
-
-    /// <summary>Ends a session. Like <see cref="FindAsync(Guid, string)"/>, which comes before it, nothing can cancel that.</summary>
-    public async Task EndSessionAsync(Guid session)
-    {
-        await using var command = _source.CreateCommand("DELETE FROM slipway.session WHERE id = $1");
-        Add(command, session);
-        await command.ExecuteNonQueryAsync(CancellationToken.None);
-    }
+    }, cancel);
 
     /// <summary>
-    /// Asks whose session it is. Every request begins with that, also the one that signs out. If it could be cancelled,
-    /// whoever signs out and closes the browser at once would stay signed in.
+    /// Ends a session. Nothing can cancel that, nor <see cref="Database.NewestOfAsync"/>, which the request asks before it.
+    /// Otherwise whoever signs out and closes the browser at once would stay signed in.
     /// </summary>
-    /// <returns>The person with the roles that they have now, or null when there is no such session for this sign-in.</returns>
-    public async Task<Person?> FindAsync(Guid session, string signIn)
+    public Task EndSessionAsync(Guid session) => _data.OfNoReleaseAsync(async connection =>
     {
-        Person? person = (await ReadAsync("WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], CancellationToken.None)).SingleOrDefault();
+        await using var command = new NpgsqlCommand("DELETE FROM slipway.session WHERE id = $1", connection);
+        Add(command, session);
+        return await command.ExecuteNonQueryAsync(CancellationToken.None);
+    }, CancellationToken.None);
+
+    /// <summary>Asks whose session it is.</summary>
+    /// <returns>The person with the roles that they have now, or null when there is no such session for this sign-in.</returns>
+    public Task<Person?> FindAsync(Guid session, string signIn, CancellationToken cancel = default) => _data.ReadAsync(async connection =>
+    {
+        Person? person = (await ReadAsync(connection, "WHERE id = (SELECT person FROM slipway.session WHERE id = $2 AND application = $1 AND sign_in = $3 AND until > now())", [session, signIn], cancel)).SingleOrDefault();
         if (person is null || _application.SignIns.GetValueOrDefault(signIn) is not { BelongsTo: { } to } through)
         {
             return person;
         }
 
         // Each time anew, so that a record that is added, or gets another code, counts from the next request on.
-        await using var command = _source.CreateCommand(
+        await using var command = new NpgsqlCommand(
             $"""
             SELECT session.code, belongs.{Sql.Id} FROM slipway.session LEFT JOIN {_sql.Table(to.Entity)} belongs ON belongs.{Sql.Column(to.Field)} = session.code
             WHERE session.id = $1 AND session.code IS NOT NULL
-            """);
+            """, connection);
         Add(command, session);
-        await using var reader = await command.ExecuteReaderAsync(CancellationToken.None);
-        if (!await reader.ReadAsync(CancellationToken.None))
+        await using var reader = await command.ExecuteReaderAsync(cancel);
+        if (!await reader.ReadAsync(cancel))
         {
             // It has ended just now, or is from before the sign-in said that.
             return null;
         }
 
-        var belongs = new Belonging(to.Entity, reader.GetString(0), await reader.IsDBNullAsync(1, CancellationToken.None) ? null : reader.GetGuid(1));
+        var belongs = new Belonging(to.Entity, reader.GetString(0), await reader.IsDBNullAsync(1, cancel) ? null : reader.GetGuid(1));
         return person with { Belongs = belongs, Roles = belongs.Record is null || through.Role is null ? person.Roles : [.. person.Roles.Append(through.Role).Distinct()] };
-    }
+    }, cancel);
 
     /// <returns>Everybody who is called this. A name can also be an id, which tells people with the same name apart.</returns>
     public Task<IReadOnlyList<KnownPerson>> FindAsync(string name, CancellationToken cancel = default) =>
-        ReadAsync("WHERE name = $2 OR id::text = $2", [name], cancel);
+        _data.ReadAsync(connection => ReadAsync(connection, "WHERE name = $2 OR id::text = $2", [name], cancel), cancel);
 
-    public Task<IReadOnlyList<KnownPerson>> ListAsync(CancellationToken cancel = default) => ReadAsync("", [], cancel);
+    public Task<IReadOnlyList<KnownPerson>> ListAsync(CancellationToken cancel = default) =>
+        _data.ReadAsync(connection => ReadAsync(connection, "", [], cancel), cancel);
 
     /// <returns>Whether that changed anything.</returns>
     public Task<bool> GiveAsync(Guid person, string role, CancellationToken cancel = default) =>
@@ -126,21 +127,21 @@ public sealed class People
     public Task<bool> TakeAsync(Guid person, string role, CancellationToken cancel = default) =>
         ChangeAsync("DELETE FROM slipway.person_role WHERE person = $1 AND application = $2 AND role = $3", person, role, cancel);
 
-    private async Task<bool> ChangeAsync(string sql, Guid person, string role, CancellationToken cancel)
+    private Task<bool> ChangeAsync(string sql, Guid person, string role, CancellationToken cancel) => _data.WriteAsync(async connection =>
     {
-        await using var command = _source.CreateCommand(sql);
+        await using var command = new NpgsqlCommand(sql, connection);
         Add(command, person, _application.Name, role);
         return await command.ExecuteNonQueryAsync(cancel) > 0;
-    }
+    }, cancel);
 
-    private async Task<IReadOnlyList<KnownPerson>> ReadAsync(string where, object[] values, CancellationToken cancel)
+    private async Task<IReadOnlyList<KnownPerson>> ReadAsync(NpgsqlConnection connection, string where, object[] values, CancellationToken cancel)
     {
-        await using var command = _source.CreateCommand(
+        await using var command = new NpgsqlCommand(
             $"""
             SELECT id, name, issuer, array_remove(array_agg(role ORDER BY role), NULL)
             FROM slipway.person LEFT JOIN slipway.person_role ON person = id AND application = $1
             {where} GROUP BY id ORDER BY name, id
-            """);
+            """, connection);
         Add(command, [_application.Name, .. values]);
         await using var reader = await command.ExecuteReaderAsync(cancel);
         var people = new List<KnownPerson>();

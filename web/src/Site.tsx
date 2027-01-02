@@ -11,6 +11,8 @@ import { useWords } from './words'
 
 /** Before the server has said how a site looks. */
 const plain = {
+  release: 0,
+  signIn: '',
   label: 'Slipway',
   language: navigator.language.split('-')[0],
   timeZone: 'UTC',
@@ -51,7 +53,7 @@ export function Site({
   }, [open, label])
   return (
     <Look language={value.language} own={value.color}>
-      <Frame label={label} pages={pages} open={at} address={address}>
+      <Frame label={label} pages={pages} open={at} address={address} signIn={value.signIn}>
         {loading ? (
           <Spin />
         ) : problem ? (
@@ -87,12 +89,15 @@ function Frame({
   pages,
   open,
   address,
+  signIn,
   children,
 }: {
   label: string
   pages: PageView[]
   open?: PageView
   address: string
+  /** By which the site knew the person when the page was loaded. Signing out names it, since a release can change it. */
+  signIn: string
   children: ReactNode
 }) {
   const words = useWords()
@@ -123,7 +128,7 @@ function Frame({
             )}
             <strong>{label}</strong>
           </Flex>
-          <form method="post" action={`${address}/sign-out`}>
+          <form method="post" action={`${address}/sign-out?sign-in=${signIn}`}>
             <Button htmlType="submit">{words.signOut}</Button>
           </form>
         </Flex>

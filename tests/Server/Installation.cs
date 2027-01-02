@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 using Slipway.Model;
@@ -56,12 +57,31 @@ internal sealed class Installation : IAsyncDisposable
     /// <returns>How to connect to a new database in which an application is released: that of a folder, or the small one of the tests.</returns>
     public static async Task<string> ReleasedAsync(string? folder = null)
     {
-        var (application, files, problems) = ApplicationFolder.Read(folder ?? _permits);
-        Assert.Empty(problems);
         var address = await Postgres.NewDatabaseAsync();
-        await using var database = await Database.OpenAsync(address, TestContext.Current.CancellationToken);
-        await database.ReleaseAsync(application!, files, TestContext.Current.CancellationToken);
+        await ReleaseAsync(address, folder ?? _permits);
         return address;
+    }
+
+    /// <summary>Releases the application again after these files were changed, while this runs. It begins with the small application of the tests each time.</summary>
+    public async Task ChangeAsync(params (string File, string Content)[] changes)
+    {
+        var folder = CopyWith(changes);
+        try
+        {
+            await ReleaseAsync(_database, folder);
+        }
+        finally
+        {
+            Directory.Delete(folder, recursive: true);
+        }
+    }
+
+    private static async Task ReleaseAsync(string address, string folder)
+    {
+        var (application, files, problems) = ApplicationFolder.Read(folder);
+        Assert.Empty(problems);
+        await using var database = await Slipway.Server.Data.Database.OpenAsync(address, TestContext.Current.CancellationToken);
+        await database.ReleaseAsync(application!, files, TestContext.Current.CancellationToken);
     }
 
     private static async Task<Installation> StartAsync(string folder, string? signIn, string[] settings)
@@ -78,6 +98,9 @@ internal sealed class Installation : IAsyncDisposable
         await _app.DisposeAsync();
         _app = await ServeAsync([.. _args, .. settings]);
     }
+
+    /// <summary>Starts another server on the same database, as where many people need more than one.</summary>
+    public Task<WebApplication> AnotherServerAsync() => ServeAsync(_args);
 
     private static async Task<WebApplication> ServeAsync(string[] args)
     {
@@ -103,8 +126,11 @@ internal sealed class Installation : IAsyncDisposable
 
     private static string NameOf(string folder) => folder == _sample ? "trade-permits" : "permits";
 
+    /// <summary>What the release that runs now consists of.</summary>
+    private IServiceProvider Services => _app.Services.GetRequiredService<RunningReleases>().Services;
+
     private CookieAuthenticationOptions Sessions =>
-        _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("officers");
+        Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("officers");
 
     /// <summary>Sessions are judged from now on as if so much time had passed.</summary>
     public void MoveOn(TimeSpan time) => Sessions.TimeProvider = new LaterClock(time);
@@ -112,7 +138,7 @@ internal sealed class Installation : IAsyncDisposable
     /// <summary>From now on whoever vouches for the people of a sign-in names no address for signing out, as Google does.</summary>
     public async Task OfferNoWayOutAsync(string signIn)
     {
-        var provider = _app.Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get($"{signIn}:provider");
+        var provider = Services.GetRequiredService<IOptionsMonitor<OpenIdConnectOptions>>().Get($"{signIn}:provider");
         var configuration = await provider.ConfigurationManager!.GetConfigurationAsync(TestContext.Current.CancellationToken);
         configuration.EndSessionEndpoint = null;
         // Nor does Google take a request ahead of the browser, so what is asked of it stands in the address.
@@ -120,19 +146,10 @@ internal sealed class Installation : IAsyncDisposable
     }
 
     /// <summary>From now on every request to an address goes on as if the browser that sent it were closed already.</summary>
-    public void CloseBrowsersThatAsk(string path)
-    {
-        var validate = Sessions.Events.OnValidatePrincipal;
-        Sessions.Events.OnValidatePrincipal = context =>
-        {
-            if (context.Request.Path == path)
-            {
-                context.HttpContext.RequestAborted = new CancellationToken(canceled: true);
-            }
+    public void CloseBrowsersThatAsk(string path) => Sessions.CookieManager = new ClosedBrowsers(Sessions.CookieManager, path);
 
-            return validate(context);
-        };
-    }
+    /// <summary>Where the database is, for a test that holds something there.</summary>
+    public string Database => _database;
 
     public Task RunSqlAsync(string sql) => Postgres.RunAsync(_database, sql);
 
@@ -144,7 +161,9 @@ internal sealed class Installation : IAsyncDisposable
         RunAsync([.. words, "--application", NameOf(_folder), "--database", _database]);
 
     /// <summary>Releases a folder with the command, for which whoever does it says all settings, as for a start.</summary>
-    public Task<(int Code, string Output, string Errors)> ReleaseAsync(string folder) => RunAsync(["release", folder, .. _args]);
+    public Task<(int Code, string Output, string Errors)> ReleaseAsync(string folder) => CommandWithSettingsAsync("release", folder);
+
+    public Task<(int Code, string Output, string Errors)> CommandWithSettingsAsync(params string[] words) => RunAsync([.. words, .. _args]);
 
     /// <summary>Runs the program itself until it ends.</summary>
     public static async Task<(int Code, string Output, string Errors)> RunAsync(params string[] args)
@@ -195,6 +214,24 @@ internal sealed class Installation : IAsyncDisposable
         }
 
         return copy;
+    }
+
+    /// <summary>The browser is gone as soon as its cookie is read, which comes before anything is done for it.</summary>
+    private sealed class ClosedBrowsers(ICookieManager cookies, string path) : ICookieManager
+    {
+        public string? GetRequestCookie(HttpContext context, string key)
+        {
+            if (context.Request.Path == path)
+            {
+                context.RequestAborted = new CancellationToken(canceled: true);
+            }
+
+            return cookies.GetRequestCookie(context, key);
+        }
+
+        public void AppendResponseCookie(HttpContext context, string key, string? value, CookieOptions options) => cookies.AppendResponseCookie(context, key, value, options);
+
+        public void DeleteCookie(HttpContext context, string key, CookieOptions options) => cookies.DeleteCookie(context, key, options);
     }
 
     private sealed class LaterClock(TimeSpan by) : TimeProvider

@@ -16,7 +16,8 @@ internal static class Settings
     // What the settings of the one sign-in were under before there could be several.
     private const string OneSignIn = "signIn";
 
-    private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires, Claims];
+    private static readonly string[] _needed = ["address", "client", "secret"];
+    private static readonly string[] _ofSignIn = [.. _needed, Requires, Claims];
 
     /// <returns>The name of the application.</returns>
     public static string? Application(IConfiguration settings, List<Problem> problems) =>
@@ -38,10 +39,13 @@ internal static class Settings
     /// <returns>What is said of each sign-in of the application, by its name.</returns>
     public static IReadOnlyDictionary<string, SignInSettings> SignIns(IConfiguration settings, Application application, List<Problem> problems)
     {
-        foreach (var other in settings.GetSection(AllSignIns).GetChildren().Where(other => !application.SignIns.Keys.Contains(other.Key, StringComparer.OrdinalIgnoreCase)))
+        // One with all that a sign-in needs can be for a release that is still to come, or for one that ran before. Any other
+        // can be a name that is misspelt.
+        foreach (var other in settings.GetSection(AllSignIns).GetChildren().Where(other =>
+            !application.SignIns.Keys.Contains(other.Key, StringComparer.OrdinalIgnoreCase) && !_needed.All(name => other[name] is { Length: > 0 })))
         {
             problems.Add(new Problem(ProblemCode.Unknown, "", "",
-                $"The setting {other.Path} is for a sign-in that the application does not have. It has: {string.Join(", ", application.SignIns.Keys.Order(StringComparer.Ordinal))}."));
+                $"The setting {other.Path} is for a sign-in that the application does not have. It has: {string.Join(", ", application.SignIns.Keys.Order(StringComparer.Ordinal))}. One that is still to come needs all of: {string.Join(", ", _needed)}."));
         }
 
         // Only the top has environment variables among its settings, so not every name there can be checked. This one can.

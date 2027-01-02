@@ -19,6 +19,9 @@ public sealed class Releases
             application text, number integer, at timestamptz NOT NULL DEFAULT now(), files jsonb NOT NULL, PRIMARY KEY (application, number))
         """;
 
+    /// <summary>Asks which is the newest release of an application, with one look into the key of the table. <see cref="MarkAsync"/> reads the answer.</summary>
+    internal const string NewestMark = "SELECT number, at FROM slipway.release WHERE application = $1 ORDER BY number DESC LIMIT 1";
+
     private readonly string _application;
     private readonly NpgsqlDataSource _source;
 
@@ -55,6 +58,9 @@ public sealed class Releases
         return await OneAsync(command, cancel);
     }
 
+    internal static async Task<ReleaseMark> MarkAsync(NpgsqlDataReader newest, CancellationToken cancel) =>
+        await newest.ReadAsync(cancel) ? new ReleaseMark(newest.GetInt32(0), newest.GetFieldValue<DateTimeOffset>(1)) : default;
+
     internal static async Task<Release?> NewestAsync(NpgsqlConnection connection, string application, CancellationToken cancel)
     {
         await using var command = Select(connection, application, "ORDER BY number DESC LIMIT 1");
@@ -87,13 +93,18 @@ public sealed class Releases
 /// <param name="Files">The text of each file, by its path.</param>
 public sealed record Release(int Number, DateTimeOffset At, IReadOnlyDictionary<string, string> Files)
 {
+    public ReleaseMark Mark => new(Number, At);
+
+    /// <summary>What to say when an application has no release.</summary>
+    public static string NothingOf(string application) =>
+        $"Nothing is released under the name \"{application}\". The setting application is the name that stands in application.json. Take the folder of the application in with the command release, such as release samples/trade-permits.";
+
     /// <exception cref="RefusedApplicationException">There is none, or this Slipway does not understand it. An older one may have taken it in.</exception>
     public static Application Read(string application, Release? release)
     {
         if (release is null)
         {
-            throw new RefusedApplicationException([new Problem(ProblemCode.Missing, "", "",
-                $"Nothing is released under the name \"{application}\". The setting application is the name that stands in application.json. Take the folder of the application in with the command release, such as release samples/trade-permits.")]);
+            throw new RefusedApplicationException([new Problem(ProblemCode.Missing, "", "", NothingOf(application))]);
         }
 
         var (read, problems) = ApplicationFolder.Read(release.Files);
@@ -101,6 +112,12 @@ public sealed record Release(int Number, DateTimeOffset At, IReadOnlyDictionary<
             $"This Slipway does not understand release {release.Number}. Get its files with the command export {release.Number} <folder>, correct them, and release that folder."), .. problems]);
     }
 }
+
+/// <summary>
+/// What tells one release from every other. The number alone would not: after the database was brought back from before,
+/// the next release gets a number that another one has had. The default stands for none.
+/// </summary>
+public readonly record struct ReleaseMark(int Number, DateTimeOffset At);
 
 /// <summary>The paths of the files that are not the same in two releases.</summary>
 public sealed record FileChanges(IReadOnlyList<string> Added, IReadOnlyList<string> Changed, IReadOnlyList<string> Removed)

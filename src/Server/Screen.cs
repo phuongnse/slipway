@@ -39,13 +39,13 @@ internal static class Screen
         context.Response.Headers.ContentSecurityPolicy =
             $"default-src 'self'; style-src 'self' 'nonce-{context.Items[StyleCode]}' 'report-sample'; form-action {string.Join(' ', leadsTo.Prepend("'self'"))}; frame-ancestors 'none'; base-uri 'none'; object-src 'none'";
 
-    public static void MapScreen(this WebApplication app, Application application)
+    public static void MapScreen(this IEndpointRouteBuilder app, Application application)
     {
         app.MapGet("/", context => BeginAsync(context, application));
+        app.MapSignOut(application, isUsable: true);
         foreach (var (name, site) in application.Sites)
         {
             var address = $"/{application.Name}/{name}";
-            app.MapPost($"{address}/sign-out", context => SignIn.LeaveAsync(context, site.SignIn));
             app.MapGet($"{address}/{{page?}}", (HttpContext context, string? page) => WhenSignedInAsync(context, site.SignIn, _ =>
                 page is null || site.Pages.Contains(page) ? ShowAsync(context) : SayNoPageAsync(context)));
 
@@ -59,6 +59,14 @@ internal static class Screen
 
         app.MapGet($"/{application.Name}/{{**other}}", SayNoPageAsync);
     }
+
+    /// <summary>
+    /// Signing out, from the page of any site, also one that the release does not have, since the page can be from before.
+    /// </summary>
+    /// <param name="isUsable">Otherwise nothing that this release says of its sites counts.</param>
+    public static void MapSignOut(this IEndpointRouteBuilder app, Application application, bool isUsable) =>
+        app.MapPost($"/{application.Name}/{{site}}/sign-out", (HttpContext context, string site) =>
+            SignIn.LeaveAsync(context, isUsable ? application.Sites.GetValueOrDefault(site)?.SignIn : null));
 
     /// <summary>A page that says one thing and leads to the beginning, in the language of the browser as far as Slipway speaks it.</summary>
     public static Task SayAsync(HttpContext context, int status, Func<Words, (string What, string Link)> say) => SayAsync(context, status, words =>
@@ -78,6 +86,18 @@ internal static class Screen
         var ways = string.Concat(links.Select(link => $"""<a href="{HtmlEncoder.Default.Encode(link.Address)}">{HtmlEncoder.Default.Encode(link.Text)}</a>"""));
         // The browser draws nothing of a template by itself. web/src/Said.tsx does.
         return ShowAsync(context, $"""<template lang="{words.Language}" data-sign="{sign}"><h1>{HtmlEncoder.Default.Encode(what)}</h1>{ways}</template>""");
+    }
+
+    /// <summary>For every address but that of signing out while the newest release cannot be used here. What the browser's part asks for gets no page.</summary>
+    public static Task SayNotUsableAsync(HttpContext context)
+    {
+        if (!context.Request.Path.StartsWithSegments("/api"))
+        {
+            return SayAsync(context, StatusCodes.Status503ServiceUnavailable, words => (words.NotUsable, words.Again));
+        }
+
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        return Task.CompletedTask;
     }
 
     private static Task SayNoPageAsync(HttpContext context) =>
@@ -103,8 +123,9 @@ internal static class Screen
 
         return WhenSignedInAsync(context, sites[0].Value.SignIn, person =>
         {
+            var release = context.RequestServices.GetRequiredService<Records>().Release;
             // The page of a site says so to somebody who has no use of it yet.
-            var first = sites.Select(site => SiteView.Of(application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
+            var first = sites.Select(site => SiteView.Of(release, application, site.Value, person, application.Languages[0]).Pages is [var page, ..] ? $"{site.Key}/{page.Name}" : null)
                 .FirstOrDefault(address => address is not null);
             context.Response.Redirect($"/{application.Name}/{first ?? sites[0].Key}");
             return Task.CompletedTask;

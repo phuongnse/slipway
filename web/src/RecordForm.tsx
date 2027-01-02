@@ -2,6 +2,7 @@ import { Alert, Flex, Form, type FormInstance } from 'antd'
 import { useEffect, useMemo, useState } from 'react'
 import { failed, type Failed, type Records } from './api'
 import { FieldInput, seen, SharedContext, type Path, type Shared } from './FieldInput'
+import { Reload } from './Problem'
 import { emptyRow, pathOf, RowsInput, type RowEntry } from './RowsInput'
 import type { FieldProblem, FieldView, ListedRecord, PartView, RowsView, ShownRecord, ShownRow } from './server'
 import { useWords } from './words'
@@ -289,6 +290,7 @@ export function RecordForm({
         <Alert
           type="error"
           title={words.failed[workflow && problem.reason === 'changed' ? 'notNow' : problem.reason]}
+          {...(problem.reason === 'newRelease' && { description: words.copyFirst, action: <Reload /> })}
         />
       )}
       <Form

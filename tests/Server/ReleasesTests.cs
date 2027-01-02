@@ -33,8 +33,9 @@ public sealed class ReleasesTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task A_folder_becomes_the_next_release_and_runs_from_the_next_start_on()
+    public async Task A_folder_becomes_the_next_release_and_whatever_is_done_then_uses_it()
     {
+        Assert.Contains("Staff", await FirstPageAsync(), StringComparison.Ordinal);
         var folder = With((Company, CompanyWith(Code, Name, Phone)), (Officers, """{ "label": { "vi": "Cán bộ", "en": "Officers" } }"""), ("roles/guest.json", """{ "records": [{ "entity": "company", "may": ["read"] }] }"""));
         File.Delete(Path.Combine(folder, "roles/programme-keeper.json"));
 
@@ -54,8 +55,6 @@ public sealed class ReleasesTests : IAsyncLifetime
         Assert.Equal(0, (await _slipway.CommandAsync("give", "guest", "a")).Code);
         Assert.Equal(1, (await _slipway.CommandAsync("give", "programme-keeper", "a")).Code);
 
-        Assert.Contains("Staff", await FirstPageAsync(), StringComparison.Ordinal);
-        await _slipway.RestartAsync();
         Assert.Contains("Officers", await FirstPageAsync(), StringComparison.Ordinal);
     }
 
@@ -98,14 +97,65 @@ public sealed class ReleasesTests : IAsyncLifetime
     [Fact]
     public async Task A_release_that_would_lose_a_field_is_refused_and_leaves_nothing_behind()
     {
+        await AddCompanyAsync("code, name", "'A1', 'First'");
+
         // The new field alone would do. It must not be there afterwards either.
         var (code, output, errors) = await _slipway.ReleaseAsync(With((Company, CompanyWith(Code, Phone))));
 
         Assert.Equal((1, ""), (code, output));
         Assert.Contains($"{Company} /fields", errors, StringComparison.Ordinal);
-        Assert.Contains("\"name\"", errors, StringComparison.Ordinal);
+        Assert.Contains("records with a value in \"name\", and the application no longer has it: 1.", errors, StringComparison.Ordinal);
         Assert.Single(await ReleasesAsync());
         Assert.Equal(["code", "name"], await ColumnsAsync());
+    }
+
+    [Fact]
+    public async Task The_way_back_is_a_release_with_the_files_of_an_earlier_one()
+    {
+        Assert.Equal(0, (await _slipway.ReleaseAsync(With((Company, CompanyWith(Code, Name, Phone)), (Officers, """{ "label": { "vi": "Cán bộ", "en": "Officers" } }""")))).Code);
+        await AddCompanyAsync("code, name", "'A1', 'First'");
+
+        var (code, output, errors) = await _slipway.CommandWithSettingsAsync("back", "1");
+
+        // Nobody has entered a phone, so nothing is lost with it.
+        Assert.Equal((0, ""), (code, errors));
+        Assert.Contains("release 3 now: changed entities/company.json, sign-ins/officers.json.", output, StringComparison.Ordinal);
+        Assert.Equal(["code", "name"], await ColumnsAsync());
+        Assert.Equal(["First"], await _slipway.ReadSqlAsync("""SELECT name FROM "app-permits".company"""));
+        Assert.Contains("Staff", await FirstPageAsync(), StringComparison.Ordinal);
+        Assert.Equal(3, (await ReleasesAsync()).Length);
+
+        (code, output, _) = await _slipway.CommandWithSettingsAsync("back", "1");
+        Assert.Equal(0, code);
+        Assert.Contains("Nothing was released.", output, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task There_is_no_way_back_that_loses_what_people_have_entered()
+    {
+        Assert.Equal(0, (await _slipway.ReleaseAsync(With((Company, CompanyWith(Code, Name, Phone))))).Code);
+        await AddCompanyAsync("code, name, phone", "'A1', 'First', '123'");
+        await AddCompanyAsync("code, name", "'B2', 'Second'");
+
+        var (code, _, errors) = await _slipway.CommandWithSettingsAsync("back", "1");
+
+        Assert.Equal(1, code);
+        Assert.Contains("\"phone\", and the application no longer has it: 1.", errors, StringComparison.Ordinal);
+        Assert.Equal(["code", "name", "phone"], await ColumnsAsync());
+        Assert.Equal(2, (await ReleasesAsync()).Length);
+
+        (code, _, errors) = await _slipway.CommandWithSettingsAsync("back", "7");
+        Assert.Equal(1, code);
+        Assert.Contains("no release \"7\"", errors, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Where_nothing_is_released_the_list_says_so()
+    {
+        var (code, output, errors) = await Installation.RunAsync("releases", "--application", "samples/trade-permits", "--database", _slipway.Database);
+
+        Assert.Equal((1, ""), (code, output));
+        Assert.Contains("Nothing is released under the name \"samples/trade-permits\"", errors, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -178,6 +228,9 @@ public sealed class ReleasesTests : IAsyncLifetime
         Assert.Equal(1, (await database.ReleaseAsync(other!, others, Cancel)).Newest.Number);
         Assert.Equal(5, (await database.ReleasesOf("permits").NewestAsync(Cancel))!.Number);
     }
+
+    private Task AddCompanyAsync(string fields, string values) =>
+        _slipway.RunSqlAsync($"INSERT INTO \"app-permits\".company (_id, _version, {fields}) VALUES (gen_random_uuid(), 1, {values})");
 
     private static string CompanyWith(params string[] fields) =>
         $$"""{ "label": { "vi": "Doanh nghiệp", "en": "Company" }, "sortedBy": ["code"], "fields": [{{string.Join(", ", fields)}}] }""";
