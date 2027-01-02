@@ -1,16 +1,20 @@
+using System.Globalization;
 using Slipway.Model;
 using Slipway.Server.Data;
 
 namespace Slipway.Server;
 
 /// <summary>
-/// What the program does instead of serving when it is started with words. Most are about who is known, and give and take
-/// roles. Whoever has the settings of an installation may do that, so the first person gets a role this way.
+/// What the program does instead of serving when it is started with words. They release an application, and give and
+/// take roles. Whoever has the settings of an installation may do that, so the first release and the first role come this way.
 /// </summary>
 internal static class Commands
 {
     private const string Usage = """
-        Slipway knows these commands, and serves the application without any:
+        Slipway knows these commands, and serves the newest release of the application without any:
+          release <folder>         checks the folder of an application and releases it
+          releases                 lists the releases with what changed in each
+          export <number> <folder> writes the files of a release into a new folder
           people                   lists everybody who has signed in, with the roles given to them and where they sign in
           give <role> <person>     gives somebody a role
           take <role> <person>     takes a role away
@@ -28,12 +32,17 @@ internal static class Commands
             return 0;
         }
 
-        if (words is not (["people"] or ["give" or "take", _, _]))
+        if (words is not (["release", _] or ["releases" or "people"] or ["export" or "give" or "take", _, _]))
         {
             return await RefuseAsync(Usage);
         }
 
         var settings = WebApplication.CreateBuilder(args[words.Length..]).Configuration;
+        if (words is ["release", var from])
+        {
+            return await ReleaseAsync(settings, from);
+        }
+
         var problems = new List<Problem>();
         var application = Settings.Application(settings, problems);
         var address = Settings.Database(settings, problems);
@@ -43,6 +52,90 @@ internal static class Commands
         }
 
         await using var database = await Database.OpenAsync(address);
+        var releases = database.ReleasesOf(application);
+        return words switch
+        {
+            ["releases"] => await ListAsync(releases),
+            ["export", var number, var to] => await ExportAsync(releases, application, number, to),
+            _ => await OfPeopleAsync(database, Release.Read(application, await releases.NewestAsync()), words),
+        };
+    }
+
+    private static async Task<int> ReleaseAsync(IConfiguration settings, string folder)
+    {
+        var (application, files, wrong) = ApplicationFolder.Read(folder);
+        var problems = wrong.ToList();
+        var address = Settings.Database(settings, problems);
+        if (application is not null)
+        {
+            // Or there would be a release that cannot start here.
+            Settings.IsFor(settings, application, problems);
+            Settings.SignIns(settings, application, problems);
+        }
+
+        try
+        {
+            if (application is null || address is null || problems.Count > 0)
+            {
+                throw new RefusedApplicationException(problems);
+            }
+
+            await using var database = await Database.OpenAsync(address);
+            var (newest, before) = await database.ReleaseAsync(application, files);
+            await Console.Out.WriteLineAsync(newest == before
+                ? $"Release {newest.Number} of {application.Name} has the same files already. Nothing was released."
+                : $"{application.Name} has release {newest.Number} now: {Describe(before, newest)}. Slipway runs it from its next start on.");
+            return 0;
+        }
+        catch (RefusedApplicationException refused)
+        {
+            return await RefuseAsync(string.Join(Environment.NewLine, refused.Problems.Prepend<object>("Nothing was released.")));
+        }
+    }
+
+    private static async Task<int> ListAsync(Releases releases)
+    {
+        Release? before = null;
+        await foreach (var release in releases.ListAsync())
+        {
+            await Console.Out.WriteLineAsync(string.Create(CultureInfo.InvariantCulture, $"{release.Number}  {release.At.ToLocalTime():yyyy-MM-dd HH:mm zzz}  {Describe(before, release)}"));
+            before = release;
+        }
+
+        return 0;
+    }
+
+    private static async Task<int> ExportAsync(Releases releases, string application, string number, string folder)
+    {
+        if (!int.TryParse(number, CultureInfo.InvariantCulture, out var one) || await releases.FindAsync(one) is not { } release)
+        {
+            return await RefuseAsync($"{application} has no release \"{number}\". The command releases lists those that it has.");
+        }
+
+        if (ApplicationFolder.Write(folder, release.Files) is { } problem)
+        {
+            return await RefuseAsync($"{problem}");
+        }
+
+        await Console.Out.WriteLineAsync($"The files of release {release.Number} of {application} are in {Path.GetFullPath(folder)}.");
+        return 0;
+    }
+
+    /// <param name="before">The release before it, or null when it is the first.</param>
+    private static string Describe(Release? before, Release release)
+    {
+        if (before is null)
+        {
+            return $"the first, with {release.Files.Count} files";
+        }
+
+        var changes = FileChanges.Between(before.Files, release.Files);
+        return string.Join("; ", new[] { ("added", changes.Added), ("changed", changes.Changed), ("removed", changes.Removed) }
+            .Where(kind => kind.Item2.Count > 0).Select(kind => $"{kind.Item1} {string.Join(", ", kind.Item2)}"));
+    }
+
+    private static async Task<int> OfPeopleAsync(Database database, Application application, string[] words)
+    {
         var people = database.PeopleOf(application);
         return words is [var command, var role, var name]
             ? await ChangeAsync(application, people, command == "give", role, name)

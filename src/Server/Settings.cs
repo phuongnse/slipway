@@ -8,6 +8,7 @@ namespace Slipway.Server;
 /// </summary>
 internal static class Settings
 {
+    private const string ApplicationName = "application";
     private const string AllSignIns = "signIns";
     private const string Requires = "requires";
     private const string Claims = "claims";
@@ -17,16 +18,18 @@ internal static class Settings
 
     private static readonly string[] _ofSignIn = ["address", "client", "secret", Requires, Claims];
 
-    public static Application? Application(IConfiguration settings, List<Problem> problems)
-    {
-        if (Text(settings, "application", "which application to run, such as --application samples/trade-permits", problems) is not { } folder)
-        {
-            return null;
-        }
+    /// <returns>The name of the application.</returns>
+    public static string? Application(IConfiguration settings, List<Problem> problems) =>
+        Text(settings, ApplicationName, "the name of the application, such as --application trade-permits", problems);
 
-        var (application, wrong) = ApplicationFolder.Read(folder);
-        problems.AddRange(wrong);
-        return application;
+    /// <summary>An application can be released only where it is meant to run. Whoever does not say which one does may release any.</summary>
+    public static void IsFor(IConfiguration settings, Application application, List<Problem> problems)
+    {
+        if (settings[ApplicationName] is { Length: > 0 } name && name != application.Name)
+        {
+            problems.Add(new Problem(ProblemCode.Value, "application.json", "/name",
+                $"This is the application \"{application.Name}\", and the setting {ApplicationName} is \"{name}\". It has to be the name of the application that runs."));
+        }
     }
 
     public static string? Database(IConfiguration settings, List<Problem> problems) =>

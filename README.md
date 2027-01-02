@@ -17,6 +17,7 @@ You need three things:
 ```sh
 scripts/build.sh
 docker compose up --wait
+dotnet run --project src/Server -- release samples/trade-permits
 dotnet run --project src/Server
 ```
 
@@ -44,9 +45,21 @@ When you are done, `docker compose down` stops both and keeps the records, the p
 
 ## What it runs
 
-`samples/trade-permits` is an application: a folder of files that describe it. Make a mistake in one of them and start again. Slipway then tells you everything that is wrong, and where.
+`samples/trade-permits` is an application: a folder of files that describe it. Slipway does not run the folder itself. You release it, which puts all of its files into the database, and the newest release is what runs.
 
-Which application, database and sign-in it uses stands in `src/Server/Properties/launchSettings.json`. That file is only for trying Slipway out. Elsewhere you say it when you start Slipway, and it tells you what is missing.
+To change the application, change its files and release the folder again. Slipway first checks the files, the settings and the records that are there. When something is wrong, it tells you all of it, and nothing is released. Otherwise start Slipway again, and the new release runs. Do that at once: until then the release before it goes on with tables that are made for the new one.
+
+| Command | What it does |
+|---|---|
+| `release <folder>` | Checks a folder and releases it |
+| `releases` | Lists the releases, with the files that changed in each |
+| `export <number> <folder>` | Writes the files of a release into a new folder, where you can go on working with them |
+
+Each stands where `release samples/trade-permits` does above. Any word that is no command, such as `help`, shows all commands.
+
+Which application, database and sign-in it uses stands in `src/Server/Properties/launchSettings.json`. That file is only for trying Slipway out. Elsewhere you say it when you start Slipway or give it a command, and it tells you what is missing. The setting `application` is the name in `application.json`.
+
+**An installation from before there were releases** had a folder as that setting. Release the folder once and set the name instead. The records, the people and their roles stay as they are.
 
 ## Where people sign in
 

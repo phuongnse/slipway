@@ -5,7 +5,9 @@ using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Slipway.Model;
 using Slipway.Server;
+using Slipway.Server.Data;
 
 namespace Slipway.Tests.Server;
 
@@ -17,22 +19,22 @@ internal sealed class Installation : IAsyncDisposable
 
     private readonly string[] _args;
     private readonly string _database;
-    private readonly string _application;
+    private readonly string _folder;
     private WebApplication _app;
 
-    private Installation(WebApplication app, string[] args, string database, string application)
+    private Installation(WebApplication app, string[] args, string database, string folder)
     {
         _app = app;
         _args = args;
         _database = database;
-        _application = application;
+        _folder = folder;
     }
 
     public Uri Address => new(_app.Urls.Single());
 
-    public static string[] Settings(string database, string signIn, string? application = null) =>
+    public static string[] Settings(string database, string signIn, string application = "permits") =>
         // Only warnings and errors: a failed test must not be lost among a line for every step of every request that the servers write.
-        ["--urls", "http://127.0.0.1:0", "--application", application ?? _permits, "--database", database, .. SignIn("officers", signIn), "--Logging:LogLevel:Default", "Warning"];
+        ["--urls", "http://127.0.0.1:0", "--application", application, "--database", database, .. SignIn("officers", signIn), "--Logging:LogLevel:Default", "Warning"];
 
     /// <param name="address">Where people sign in.</param>
     public static string[] SignIn(string name, string address) =>
@@ -51,12 +53,23 @@ internal sealed class Installation : IAsyncDisposable
     /// <returns>The settings of the sign-in that the sample has for companies.</returns>
     public static string[] OfCompanies(string address) => [.. SignIn("companies", address), "--signIns:companies:claims:company", "company_code"];
 
-    private static async Task<Installation> StartAsync(string application, string? signIn, string[] settings)
+    /// <returns>How to connect to a new database in which an application is released: that of a folder, or the small one of the tests.</returns>
+    public static async Task<string> ReleasedAsync(string? folder = null)
+    {
+        var (application, files, problems) = ApplicationFolder.Read(folder ?? _permits);
+        Assert.Empty(problems);
+        var address = await Postgres.NewDatabaseAsync();
+        await using var database = await Database.OpenAsync(address, TestContext.Current.CancellationToken);
+        await database.ReleaseAsync(application!, files, TestContext.Current.CancellationToken);
+        return address;
+    }
+
+    private static async Task<Installation> StartAsync(string folder, string? signIn, string[] settings)
     {
         var keycloak = signIn ?? await Keycloak.AddressAsync();
-        var database = await Postgres.NewDatabaseAsync();
-        string[] args = [.. Settings(database, keycloak, application), .. settings];
-        return new Installation(await ServeAsync(args), args, database, application);
+        var database = await ReleasedAsync(folder);
+        string[] args = [.. Settings(database, keycloak, NameOf(folder)), .. settings];
+        return new Installation(await ServeAsync(args), args, database, folder);
     }
 
     /// <summary>Stops Slipway and starts it again on the same database, with these settings beside those that it had. Its address is another then.</summary>
@@ -78,7 +91,7 @@ internal sealed class Installation : IAsyncDisposable
     public async Task<Browser> SignedInAsync(string account, params string[] roles)
     {
         var browser = new Browser(Address);
-        using var page = await browser.SignInAsync(account, _args.Contains("--signIns:guests:address") ? "/permits/office" : _application == _sample ? "/trade-permits/office" : "/");
+        using var page = await browser.SignInAsync(account, _args.Contains("--signIns:guests:address") ? "/permits/office" : _folder == _sample ? "/trade-permits/office" : "/");
         Assert.Equal(Address.Authority, page.RequestMessage!.RequestUri!.Authority);
         foreach (var role in roles)
         {
@@ -87,6 +100,8 @@ internal sealed class Installation : IAsyncDisposable
 
         return browser;
     }
+
+    private static string NameOf(string folder) => folder == _sample ? "trade-permits" : "permits";
 
     private CookieAuthenticationOptions Sessions =>
         _app.Services.GetRequiredService<IOptionsMonitor<CookieAuthenticationOptions>>().Get("officers");
@@ -126,7 +141,10 @@ internal sealed class Installation : IAsyncDisposable
 
     /// <summary>Runs a command as whoever looks after the installation does, while Slipway serves.</summary>
     public Task<(int Code, string Output, string Errors)> CommandAsync(params string[] words) =>
-        RunAsync([.. words, "--application", _application, "--database", _database]);
+        RunAsync([.. words, "--application", NameOf(_folder), "--database", _database]);
+
+    /// <summary>Releases a folder with the command, for which whoever does it says all settings, as for a start.</summary>
+    public Task<(int Code, string Output, string Errors)> ReleaseAsync(string folder) => RunAsync(["release", folder, .. _args]);
 
     /// <summary>Runs the program itself until it ends.</summary>
     public static async Task<(int Code, string Output, string Errors)> RunAsync(params string[] args)
@@ -149,9 +167,9 @@ internal sealed class Installation : IAsyncDisposable
     public async ValueTask DisposeAsync()
     {
         await _app.DisposeAsync();
-        if (_application != _permits && _application != _sample)
+        if (_folder != _permits && _folder != _sample)
         {
-            Directory.Delete(_application, recursive: true);
+            Directory.Delete(_folder, recursive: true);
         }
     }
 

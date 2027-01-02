@@ -482,6 +482,19 @@ public sealed class ApplicationFolderTests : IDisposable
     public void A_folder_that_does_not_exist_is_a_problem() =>
         Assert.Equal(ProblemCode.Missing, Assert.Single(ApplicationFolder.Read(Path.Combine(_folder, "nowhere")).Problems).Code);
 
+    [Theory]
+    [InlineData("../application.json")]
+    [InlineData("/etc/application.json")]
+    [InlineData("entities/../../company.json")]
+    public void No_file_is_written_outside_of_the_folder(string path)
+    {
+        var folder = Path.Combine(_folder, "inside");
+
+        Assert.Equal((ProblemCode.Unknown, path), ApplicationFolder.Write(folder, new Dictionary<string, string>(_files) { [path] = "{ }" }) is { } problem ? (problem.Code, problem.File) : default);
+
+        Assert.Empty(Directory.EnumerateFileSystemEntries(_folder));
+    }
+
     private static string Site(string pages, string color) => $$"""{ {{Label}}, "signIn": "staff", "pages": {{pages}}, "theme": { "color": "{{color}}" } }""";
 
     /// <summary>A company with a code that is required, a note that is not, and days, which are no text.</summary>
@@ -513,7 +526,8 @@ public sealed class ApplicationFolderTests : IDisposable
     private (Application? Application, IReadOnlyList<Problem> Problems) Read(Dictionary<string, string> files)
     {
         Write(files);
-        return ApplicationFolder.Read(_folder);
+        var (application, _, problems) = ApplicationFolder.Read(_folder);
+        return (application, problems);
     }
 
     private void Write(Dictionary<string, string> files)
