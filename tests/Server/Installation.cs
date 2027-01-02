@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.AspNetCore.Builder;
@@ -114,7 +115,7 @@ internal sealed class Installation : IAsyncDisposable
     public async Task<Browser> SignedInAsync(string account, params string[] roles)
     {
         var browser = new Browser(Address);
-        using var page = await browser.SignInAsync(account, _args.Contains("--signIns:guests:address") ? "/permits/office" : _folder == _sample ? "/trade-permits/office" : "/");
+        using var page = await browser.SignInAsync(account, _args.Contains("--signIns:guests:address") ? "/apps/permits/office" : _folder == _sample ? "/apps/trade-permits/office" : "/");
         Assert.Equal(Address.Authority, page.RequestMessage!.RequestUri!.Authority);
         foreach (var role in roles)
         {
@@ -124,7 +125,8 @@ internal sealed class Installation : IAsyncDisposable
         return browser;
     }
 
-    private static string NameOf(string folder) => folder == _sample ? "trade-permits" : "permits";
+    private static string NameOf(string folder) =>
+        JsonDocument.Parse(File.ReadAllText(Path.Combine(folder, "application.json"))).RootElement.GetProperty("name").GetString()!;
 
     /// <summary>What the release that runs now consists of.</summary>
     private IServiceProvider Services => _app.Services.GetRequiredService<RunningReleases>().Services;

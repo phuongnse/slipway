@@ -9,8 +9,8 @@ namespace Slipway.Tests.Server;
 /// </summary>
 public sealed partial class SeveralSignInsTests : IAsyncLifetime
 {
-    private const string Office = "/permits/office";
-    private const string Shop = "/permits/shop";
+    private const string Office = "/apps/permits/office";
+    private const string Shop = "/apps/permits/shop";
     private const string Companies = "records/company";
 
     private static readonly (string File, string Content)[] _shop =

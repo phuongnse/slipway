@@ -14,7 +14,7 @@ public sealed class PartialRightsTests
         (await slipway.SignedInAsync("programme-keeper", "agent")).Dispose();
         await using var agent = await OpenPage.SignInAsync(slipway, "programme-keeper");
 
-        await agent.Page.GotoAsync("/permits/office/companies");
+        await agent.Page.GotoAsync("/apps/permits/office/companies");
         await Expect(agent.Page.Locator("tbody tr[data-row-key]")).ToHaveCountAsync(1);
         await Expect(agent.Page.GetByRole(AriaRole.Columnheader)).ToHaveTextAsync(["Code", "Company", "Status", "Reason"]);
         await agent.Page.GetByRole(AriaRole.Link, new() { Name = "P1", Exact = true }).ClickAsync();
@@ -25,7 +25,7 @@ public sealed class PartialRightsTests
         await Expect(agent.Row("Send back").GetByText("programme-keeper", new() { Exact = true })).ToBeVisibleAsync();
         await Expect(agent.Page.GetByText("Proposed by")).ToBeHiddenAsync();
 
-        await agent.Page.GotoAsync($"/permits/office/paper/{await Agents.IdAsync(slipway, "paper", "code", "P2")}");
+        await agent.Page.GotoAsync($"/apps/permits/office/paper/{await Agents.IdAsync(slipway, "paper", "code", "P2")}");
         await Expect(agent.Page.GetByText("This is no longer there.")).ToBeVisibleAsync();
         await Expect(agent.Page.GetByText("P2")).ToBeHiddenAsync();
     }
@@ -46,7 +46,7 @@ public sealed class PartialRightsTests
         async Task<string> ChangeAsync(string paper)
         {
             var id = await Agents.IdAsync(slipway, "paper", "code", paper);
-            await reviser.Page.GotoAsync($"/permits/office/paper/{id}/change");
+            await reviser.Page.GotoAsync($"/apps/permits/office/paper/{id}/change");
             return id;
         }
 
@@ -117,7 +117,7 @@ public sealed class PartialRightsTests
         await using var clerk = await OpenPage.SignInAsync(slipway, "programme-keeper");
         var lines = clerk.Page.GetByRole(AriaRole.Table, new() { Name = "Lines" });
 
-        await clerk.Page.GotoAsync("/permits/office/paper/new");
+        await clerk.Page.GotoAsync("/apps/permits/office/paper/new");
         await clerk.Page.GetByLabel("Code").FillAsync("N1");
         // A screen reader does not hear the mark of a required field, which GetByLabel would.
         var company = clerk.Page.GetByRole(AriaRole.Combobox, new() { Name = "Company", Exact = true });

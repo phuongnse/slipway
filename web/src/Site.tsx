@@ -37,11 +37,11 @@ export function Site({
   record?: string
   change: boolean
 }) {
-  const api = `/api/${application}/${site}`
+  const address = `/apps/${application}/${site}`
+  const api = `/api${address}`
   const load = useCallback(() => loadSite(api), [api])
   const { value = plain, problem, loading, again } = useLoaded(load)
   const { label, pages } = value
-  const address = `/${application}/${site}`
   const open = page === undefined ? pages[0] : (record ? value.recordPages : pages).find(({ name }) => name === page)
   // Where somebody is in the menu, which has no page of a single record: at the table that opens it. One with all
   // records comes before those with only some, which the record can leave at any time.

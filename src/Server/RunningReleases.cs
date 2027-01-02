@@ -191,6 +191,7 @@ internal sealed class RunningRelease
             addresses.MapScreen(released.Application);
             addresses.MapApi(released.Application);
         });
+        app.Run(Screen.SayNothingThereAsync);
         _serve = app.Build();
 
         var closed = new ApplicationBuilder(_services);

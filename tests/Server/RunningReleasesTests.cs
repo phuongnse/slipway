@@ -8,7 +8,7 @@ namespace Slipway.Tests.Server;
 /// <summary>A server takes up what is released while people use it.</summary>
 public sealed class RunningReleasesTests : IAsyncLifetime
 {
-    private const string Site = "/api/permits/office";
+    private const string Site = "/api/apps/permits/office";
     private const string Companies = $"{Site}/records/company";
 
     private static readonly (string, string)[] _guests =
@@ -43,7 +43,7 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         await _slipway.ChangeAsync(Called("Second"));
 
         Assert.Equal((2, "Second"), await SeenAsync(_keeper.Http));
-        using var page = await _keeper.Http.GetAsync("/permits/office/companies", Cancel);
+        using var page = await _keeper.Http.GetAsync("/apps/permits/office/companies", Cancel);
         Assert.Equal((HttpStatusCode.OK, _slipway.Address.Authority), (page.StatusCode, page.RequestMessage!.RequestUri!.Authority));
     }
 
@@ -154,7 +154,7 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         using var copy = Copy(null);
         await _slipway.ChangeAsync(Called("Second"));
 
-        using var left = await _keeper.Http.PostAsync("/permits/office/sign-out", null, Cancel);
+        using var left = await _keeper.Http.PostAsync("/apps/permits/office/sign-out", null, Cancel);
 
         using var asked = await copy.GetAsync(Site, Cancel);
         Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
@@ -167,12 +167,12 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         // This server was started without the settings of another sign-in.
         await _slipway.ChangeAsync(_guests);
 
-        using var left = await _keeper.Http.PostAsync("/permits/office/sign-out", null, Cancel);
+        using var left = await _keeper.Http.PostAsync("/apps/permits/office/sign-out", null, Cancel);
 
         Assert.Empty(_keeper.Cookies.GetCookies(_slipway.Address));
         await _slipway.ChangeAsync();
         // Also where they sign in, or the next one at this browser would get in without a password.
-        using var again = await _keeper.Http.GetAsync("/permits/office/companies", Cancel);
+        using var again = await _keeper.Http.GetAsync("/apps/permits/office/companies", Cancel);
         Assert.Contains("type=\"password\"", await again.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
         using var asked = await copy.GetAsync(Site, Cancel);
         Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
@@ -190,15 +190,15 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         var folder = WithoutTheOfficeAsItWas(isGone);
         Assert.Equal(0, (await _slipway.CommandWithSettingsAsync(["release", folder, .. Installation.SignIn("guests", await Keycloak.GuestsAsync())])).Code);
         Directory.Delete(folder, recursive: true);
-        using (var before = await browser.GetAsync("/api/permits/branch", Cancel))
+        using (var before = await browser.GetAsync("/api/apps/permits/branch", Cancel))
         {
             Assert.Equal(HttpStatusCode.OK, before.StatusCode);
         }
 
         // The browser keeps sending the cookie, as a copy of it would.
-        using var left = await browser.PostAsync($"/permits/office/sign-out{said}", null, Cancel);
+        using var left = await browser.PostAsync($"/apps/permits/office/sign-out{said}", null, Cancel);
 
-        using var asked = await browser.GetAsync("/api/permits/branch", Cancel);
+        using var asked = await browser.GetAsync("/api/apps/permits/branch", Cancel);
         Assert.Equal(HttpStatusCode.Unauthorized, asked.StatusCode);
     }
 
@@ -266,7 +266,7 @@ public sealed class RunningReleasesTests : IAsyncLifetime
 
         for (var time = 0; time < 2; time++)
         {
-            using var page = await _keeper.Http.GetAsync("/permits/office/companies", Cancel);
+            using var page = await _keeper.Http.GetAsync("/apps/permits/office/companies", Cancel);
             Assert.Equal(HttpStatusCode.ServiceUnavailable, page.StatusCode);
             Assert.Contains("cannot be used at the moment", await page.Content.ReadAsStringAsync(Cancel), StringComparison.Ordinal);
             using var asked = await _keeper.Http.SendAsync(Adding("A1"), Cancel);
@@ -308,11 +308,11 @@ public sealed class RunningReleasesTests : IAsyncLifetime
         Assert.Equal((2, "Office"), await SeenAsync(browser));
         using var guest = new Browser(_slipway.Address);
         guest.Http.DefaultRequestHeaders.Add("Accept-Language", "en");
-        using (await guest.SignInAsync("officer", "/permits/guests"))
+        using (await guest.SignInAsync("officer", "/apps/permits/guests"))
         {
         }
 
-        using var seen = JsonDocument.Parse(await guest.Http.GetStringAsync("/api/permits/guests", Cancel));
+        using var seen = JsonDocument.Parse(await guest.Http.GetStringAsync("/api/apps/permits/guests", Cancel));
         Assert.Equal("Guests", seen.RootElement.GetProperty("label").GetString());
 
         await _slipway.ChangeAsync();

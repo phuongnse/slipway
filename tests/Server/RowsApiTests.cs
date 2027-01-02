@@ -8,8 +8,8 @@ namespace Slipway.Tests.Server;
 /// <summary>Rows and pages of single records, as the browser asks for them.</summary>
 public sealed class RowsApiTests : IAsyncLifetime
 {
-    private const string Records = "/api/permits/office/records/permit";
-    private const string Page = "/permits/office/permit";
+    private const string Records = "/api/apps/permits/office/records/permit";
+    private const string Page = "/apps/permits/office/permit";
 
     private Installation _slipway = null!;
     private Browser _officer = null!;
@@ -127,7 +127,7 @@ public sealed class RowsApiTests : IAsyncLifetime
     {
         using var person = await _slipway.SignedInAsync("programme-keeper", role);
 
-        var site = await person.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
+        var site = await person.Http.GetFromJsonAsync<JsonElement>("/api/apps/permits/office", Cancel);
 
         Assert.Equal("companies", Assert.Single(site.GetProperty("pages").EnumerateArray()).GetProperty("name").GetString());
         var page = Assert.Single(site.GetProperty("recordPages").EnumerateArray());
@@ -146,7 +146,7 @@ public sealed class RowsApiTests : IAsyncLifetime
     {
         using var stranger = await _slipway.SignedInAsync("programme-keeper");
 
-        var site = await stranger.Http.GetFromJsonAsync<JsonElement>("/api/permits/office", Cancel);
+        var site = await stranger.Http.GetFromJsonAsync<JsonElement>("/api/apps/permits/office", Cancel);
 
         Assert.Equal(0, site.GetProperty("recordPages").GetArrayLength());
     }
@@ -158,8 +158,8 @@ public sealed class RowsApiTests : IAsyncLifetime
     [InlineData(Page, HttpStatusCode.NotFound)]
     [InlineData($"{Page}/first", HttpStatusCode.NotFound)]
     [InlineData($"{Page}/0197a1b2-0000-7000-8000-000000000000/other", HttpStatusCode.NotFound)]
-    [InlineData("/permits/office/companies/new", HttpStatusCode.NotFound)]
-    [InlineData("/permits/shop/permit/new", HttpStatusCode.NotFound)]
+    [InlineData("/apps/permits/office/companies/new", HttpStatusCode.NotFound)]
+    [InlineData("/apps/permits/shop/permit/new", HttpStatusCode.NotFound)]
     public async Task Only_the_page_of_a_record_has_addresses_for_one(string address, HttpStatusCode expected)
     {
         using var answer = await _officer.Http.GetAsync(address, Cancel);

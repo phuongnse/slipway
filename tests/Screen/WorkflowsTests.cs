@@ -51,7 +51,7 @@ public sealed class WorkflowsTests : IAsyncLifetime
     public async Task Whoever_enters_nothing_or_comes_too_late_is_told_and_keeps_what_they_entered()
     {
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
-        await officer.Page.GotoAsync($"/permits/office/permit/{_permit}");
+        await officer.Page.GotoAsync($"/apps/permits/office/permit/{_permit}");
         await officer.Button("Refuse").ClickAsync();
         await In(officer.Dialog, "Refuse").ClickAsync();
         await Expect(officer.Dialog.GetByLabel("Reason")).ToHaveAccessibleDescriptionAsync("Enter something here.");
@@ -71,7 +71,7 @@ public sealed class WorkflowsTests : IAsyncLifetime
         await _slipway.RunSqlAsync("""UPDATE "app-permits".permit SET status = 'refused'""");
         await using var officer = await OpenPage.WithRoleAsync(_slipway, "officer");
 
-        await officer.Page.GotoAsync($"/permits/office/permit/{_permit}/change");
+        await officer.Page.GotoAsync($"/apps/permits/office/permit/{_permit}/change");
 
         // It looks like the one that the server says: a title, and a button that leads on.
         await Expect(officer.Page.GetByRole(AriaRole.Heading, new() { Name = "There is no such page, or it is not for you." })).ToHaveCSSAsync("font-size", "20px");

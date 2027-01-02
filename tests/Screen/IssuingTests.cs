@@ -7,7 +7,7 @@ namespace Slipway.Tests.Screen;
 /// <summary>Two people who decide on a paper one after the other, each in a browser of their own.</summary>
 public sealed class IssuingTests : IAsyncLifetime
 {
-    private const string Papers = "/permits/office/paper";
+    private const string Papers = "/apps/permits/office/paper";
 
     private Installation _slipway = null!;
     private string _paper = "";
@@ -99,7 +99,7 @@ public sealed class IssuingTests : IAsyncLifetime
     /// <summary>Goes to a list by the menu, and looks at which papers it has.</summary>
     private static async Task ShowsAsync(OpenPage page, string list, params string[] codes)
     {
-        await page.Page.GotoAsync("/permits/office");
+        await page.Page.GotoAsync("/apps/permits/office");
         await page.Page.GetByRole(AriaRole.Link, new() { Name = list, Exact = true }).ClickAsync();
         await Expect(page.Page.GetByRole(AriaRole.Heading, new() { Name = list, Exact = true })).ToBeVisibleAsync();
         await Expect(page.Page.Locator(codes.Length == 0 ? ".ant-empty" : "tbody tr[data-row-key]").First).ToBeVisibleAsync();
